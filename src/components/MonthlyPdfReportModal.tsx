@@ -1,7 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import html2canvas from 'html2canvas-pro';
-import { jsPDF } from 'jspdf';
 import {
   CheckCircle2,
   FileDown,
@@ -378,6 +376,11 @@ export const MonthlyPdfReportModal: React.FC<MonthlyPdfReportModalProps> = ({
       if (!container) return;
       const pageNodes = Array.from(container.querySelectorAll<HTMLElement>('[data-pdf-page]'));
       if (pageNodes.length === 0) return;
+
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas-pro'),
+        import('jspdf'),
+      ]);
 
       const pdf = new jsPDF({
         orientation: 'landscape',

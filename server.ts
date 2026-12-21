@@ -17,9 +17,12 @@ function getArgValue(flag: string): string | undefined {
   return undefined;
 }
 
-const PORT = Number(process.env.PORT || getArgValue('--port')) || 3000;
-const HOST = process.env.HOST || getArgValue('--host') || '0.0.0.0';
-const isProd = process.env.NODE_ENV === 'production';
+const PORT = Number(getArgValue('--port') || process.env.PORT) || 3000;
+const HOST = getArgValue('--host') || process.env.HOST || '0.0.0.0';
+const distIndexPath = path.resolve(__dirname, 'dist', 'index.html');
+const isProd =
+  process.env.NODE_ENV === 'production' ||
+  (process.env.NODE_ENV !== 'development' && fs.existsSync(distIndexPath));
 
 const FIREBASE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';

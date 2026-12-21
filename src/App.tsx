@@ -269,8 +269,18 @@ export default function App() {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   useEffect(() => {
+    let settled = false;
+    const authBootTimeout = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        setAuthReady(true);
+      }
+    }, 6000);
+
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
+        settled = true;
+        window.clearTimeout(authBootTimeout);
         setFirebaseUser(null);
         setAuthUser(null);
         setAuthToken(null);
@@ -280,6 +290,8 @@ export default function App() {
       }
 
       if (!fbUser.emailVerified) {
+        settled = true;
+        window.clearTimeout(authBootTimeout);
         await signOut(auth).catch(() => {});
         setFirebaseUser(null);
         setAuthUser(null);
@@ -290,10 +302,19 @@ export default function App() {
       }
 
       try {
-        const [profile, token] = await Promise.all([
-          resolveOrCreateUserProfile(fbUser),
-          fbUser.getIdToken(),
-        ]);
+        const withTimeout = <T,>(promise: Promise<T>, ms: number, timeoutMessage: string) =>
+          Promise.race<T>([
+            promise,
+            new Promise<never>((_, reject) =>
+              window.setTimeout(() => reject(new Error(timeoutMessage)), ms)
+            ),
+          ]);
+
+        const [profile, token] = await withTimeout(
+          Promise.all([resolveOrCreateUserProfile(fbUser), fbUser.getIdToken()]),
+          10000,
+          'การเชื่อมต่อฐานข้อมูล Firebase ใช้เวลานานกว่าปกติ กรุณากดเข้าสู่ระบบใหม่อีกครั้ง'
+        );
         setFirebaseUser(fbUser);
         setAuthUser(profile);
         setAuthToken(token);
@@ -310,6 +331,8 @@ export default function App() {
           err instanceof Error ? err.message : 'ไม่สามารถตรวจสอบสิทธิ์ผู้ใช้งานจาก Firebase ได้'
         );
       } finally {
+        settled = true;
+        window.clearTimeout(authBootTimeout);
         setAuthReady(true);
       }
     });
@@ -328,6 +351,7 @@ export default function App() {
     });
 
     return () => {
+      window.clearTimeout(authBootTimeout);
       unsubAuth();
       unsubToken();
     };
@@ -417,9 +441,15 @@ export default function App() {
         const remoteUnits = await loadWorkspacesFromFirestore();
         if (cancelled) return;
         if (remoteUnits.length > 0) {
-          setUnits(remoteUnits);
+          const safeRemoteUnits = remoteUnits.map((u) => ({
+            ...u,
+            staff: Array.isArray(u.staff) ? u.staff : [],
+            criteria: u.criteria && u.criteria.rn ? { ...DEFAULT_CRITERIA, ...u.criteria } : DEFAULT_CRITERIA,
+            months: u.months && typeof u.months === 'object' ? u.months : {},
+          }));
+          setUnits(safeRemoteUnits);
           setActiveUnitId((cur) =>
-            remoteUnits.some((u) => u.id === cur) ? cur : remoteUnits[0].id
+            safeRemoteUnits.some((u) => u.id === cur) ? cur : safeRemoteUnits[0].id
           );
         } else if (
           (authRole === 'scheduler' || authRole === 'admin') &&
@@ -1764,8 +1794,14 @@ export default function App() {
 
   if (!authReady) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600 dark:bg-[#0B1120] dark:text-slate-300">
-        กำลังเชื่อมต่อ Firebase Authentication...
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50 px-6 text-center text-slate-600 dark:bg-[#0B1120] dark:text-slate-300">
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-teal-700 dark:border-slate-700 dark:border-t-teal-400" />
+        <div className="font-display text-sm font-bold text-slate-900 dark:text-white">
+          NurseAI-ER โรงพยาบาลบุรีรัมย์
+        </div>
+        <div className="text-xs text-slate-500 dark:text-slate-400">
+          กำลังเชื่อมต่อ Firebase Authentication...
+        </div>
       </div>
     );
   }
