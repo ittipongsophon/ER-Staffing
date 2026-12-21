@@ -288,10 +288,18 @@ export async function resolveOrCreateUserProfile(
       mapped.staffId = String(patch.staffId);
     }
 
-    try {
-      await updateDoc(doc(db, 'user_profiles', uid), patch);
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, profilePath);
+    const needsBlockingUpdate =
+      (isBootstrappedAdminEmail && (storedRole !== 'admin' || !storedActive)) ||
+      Boolean(preferredStaffId && !mapped.staffId);
+
+    if (needsBlockingUpdate) {
+      try {
+        await updateDoc(doc(db, 'user_profiles', uid), patch);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, profilePath);
+      }
+    } else {
+      void updateDoc(doc(db, 'user_profiles', uid), patch).catch(() => {});
     }
 
     if (isBootstrappedAdminEmail && (storedRole !== 'admin' || !storedActive)) {

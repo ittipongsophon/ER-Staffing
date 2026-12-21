@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, onIdTokenChanged, signOut, type User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { LogOut, MessageSquare, ShieldCheck, UserCheck } from 'lucide-react';
@@ -82,14 +82,29 @@ import {
   updateShiftSwapInFirestore,
   writeAuditLog,
 } from './firebase';
-import { RosterView } from './components/RosterView';
-import { UserPortalView } from './components/UserPortalView';
-import { RealTimeDashboardView } from './components/RealTimeDashboardView';
-import { AnalyticsView } from './components/AnalyticsView';
-import { PSSUQView } from './components/PSSUQView';
-import { LineNotifyDrawer } from './components/LineNotifyDrawer';
 import { AuthGate } from './components/AuthGate';
-import { AdminView } from './components/AdminView';
+
+const RosterView = lazy(() =>
+  import('./components/RosterView').then((m) => ({ default: m.RosterView }))
+);
+const UserPortalView = lazy(() =>
+  import('./components/UserPortalView').then((m) => ({ default: m.UserPortalView }))
+);
+const RealTimeDashboardView = lazy(() =>
+  import('./components/RealTimeDashboardView').then((m) => ({ default: m.RealTimeDashboardView }))
+);
+const AnalyticsView = lazy(() =>
+  import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView }))
+);
+const PSSUQView = lazy(() =>
+  import('./components/PSSUQView').then((m) => ({ default: m.PSSUQView }))
+);
+const LineNotifyDrawer = lazy(() =>
+  import('./components/LineNotifyDrawer').then((m) => ({ default: m.LineNotifyDrawer }))
+);
+const AdminView = lazy(() =>
+  import('./components/AdminView').then((m) => ({ default: m.AdminView }))
+);
 
 const STORAGE_KEY = 'nurseai_er_buriram_platform_v1';
 
@@ -1930,98 +1945,107 @@ export default function App() {
           </div>
         )}
 
-        {currentTab === 'roster' && (
-          <RosterView
-            units={units}
-            activeUnit={activeUnit}
-            activeMonth={activeMonth}
-            oa={oa}
-            currentUser={authUser}
-            authToken={authToken}
-            canUndo={undoStack.length > 0}
-            canRedo={redoStack.length > 0}
-            hasUnsavedChanges={hasUnsavedChanges}
-            themeMode={themeMode}
-            onSelectUnit={handleSelectUnit}
-            onCreateUnit={handleCreateUnit}
-            onRenameUnit={handleRenameUnit}
-            onExportUnitJSON={handleExportUnitJSON}
-            onImportUnitJSON={handleImportUnitJSON}
-            onSelectMonth={handleSelectMonth}
-            onUpdateCell={handleUpdateCell}
-            onUpdateStaff={handleUpdateStaff}
-            onUpdateCriteria={handleUpdateCriteria}
-            onAutoFillRemaining={handleAutoFillRemaining}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
-            onSave={handleSave}
-            onToggleMonthApproval={handleToggleMonthApproval}
-            onToggleChecklist={handleToggleChecklist}
-            onCycleTheme={handleCycleTheme}
-            statusBanner={statusBanner}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="flex min-h-[45vh] flex-col items-center justify-center gap-2.5 text-slate-500 dark:text-slate-400">
+              <div className="h-7 w-7 animate-spin rounded-full border-2 border-slate-200 border-t-teal-700 dark:border-slate-700 dark:border-t-teal-400" />
+              <span className="text-xs font-medium">กำลังเปิดหน้าจอ...</span>
+            </div>
+          }
+        >
+          {currentTab === 'roster' && (
+            <RosterView
+              units={units}
+              activeUnit={activeUnit}
+              activeMonth={activeMonth}
+              oa={oa}
+              currentUser={authUser}
+              authToken={authToken}
+              canUndo={undoStack.length > 0}
+              canRedo={redoStack.length > 0}
+              hasUnsavedChanges={hasUnsavedChanges}
+              themeMode={themeMode}
+              onSelectUnit={handleSelectUnit}
+              onCreateUnit={handleCreateUnit}
+              onRenameUnit={handleRenameUnit}
+              onExportUnitJSON={handleExportUnitJSON}
+              onImportUnitJSON={handleImportUnitJSON}
+              onSelectMonth={handleSelectMonth}
+              onUpdateCell={handleUpdateCell}
+              onUpdateStaff={handleUpdateStaff}
+              onUpdateCriteria={handleUpdateCriteria}
+              onAutoFillRemaining={handleAutoFillRemaining}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              onSave={handleSave}
+              onToggleMonthApproval={handleToggleMonthApproval}
+              onToggleChecklist={handleToggleChecklist}
+              onCycleTheme={handleCycleTheme}
+              statusBanner={statusBanner}
+            />
+          )}
 
-        {currentTab === 'portal' && (
-          <UserPortalView
-            currentUser={authUser}
-            activeUnit={activeUnit}
-            activeMonth={activeMonth}
-            criteria={activeUnit.criteria}
-            shiftRequests={shiftRequests}
-            shiftSwaps={shiftSwaps}
-            onSelectMonth={handleSelectMonth}
-            onCreateShiftRequest={handleCreateShiftRequest}
-            onCancelShiftRequest={handleCancelShiftRequest}
-            onReviewShiftRequest={handleReviewShiftRequest}
-            onApplyAllApprovedRequests={handleApplyAllApprovedRequests}
-            onCreateShiftSwap={handleCreateShiftSwap}
-            onSchedulerExecuteSwap={handleSchedulerExecuteSwap}
-            onApproverDecideSwap={handleApproverDecideSwap}
-          />
-        )}
+          {currentTab === 'portal' && (
+            <UserPortalView
+              currentUser={authUser}
+              activeUnit={activeUnit}
+              activeMonth={activeMonth}
+              criteria={activeUnit.criteria}
+              shiftRequests={shiftRequests}
+              shiftSwaps={shiftSwaps}
+              onSelectMonth={handleSelectMonth}
+              onCreateShiftRequest={handleCreateShiftRequest}
+              onCancelShiftRequest={handleCancelShiftRequest}
+              onReviewShiftRequest={handleReviewShiftRequest}
+              onApplyAllApprovedRequests={handleApplyAllApprovedRequests}
+              onCreateShiftSwap={handleCreateShiftSwap}
+              onSchedulerExecuteSwap={handleSchedulerExecuteSwap}
+              onApproverDecideSwap={handleApproverDecideSwap}
+            />
+          )}
 
-        {currentTab === 'realtime' && (
-          <RealTimeDashboardView
-            staff={activeUnit.staff}
-            activeMonth={activeMonth}
-            criteria={activeUnit.criteria}
-            patients={patients}
-            lineNotifyState={lineNotifyState}
-            authToken={authToken}
-            canOperate={canAdjustRealtimeOperations(authUser.role)}
-            onUpdatePatients={setPatients}
-            onUpdateCriteria={handleUpdateCriteria}
-            onCallInStaff={handleCallInStaff}
-            onMarkSuddenLeave={handleMarkSuddenLeave}
-            onOpenLineDrawer={openLineDrawer}
-            onCreateLineDraft={(eventType, title, message, contextMetadata) =>
-              createLineDraftInternal(eventType, title, message, contextMetadata, true)
-            }
-          />
-        )}
+          {currentTab === 'realtime' && (
+            <RealTimeDashboardView
+              staff={activeUnit.staff}
+              activeMonth={activeMonth}
+              criteria={activeUnit.criteria}
+              patients={patients}
+              lineNotifyState={lineNotifyState}
+              authToken={authToken}
+              canOperate={canAdjustRealtimeOperations(authUser.role)}
+              onUpdatePatients={setPatients}
+              onUpdateCriteria={handleUpdateCriteria}
+              onCallInStaff={handleCallInStaff}
+              onMarkSuddenLeave={handleMarkSuddenLeave}
+              onOpenLineDrawer={openLineDrawer}
+              onCreateLineDraft={(eventType, title, message, contextMetadata) =>
+                createLineDraftInternal(eventType, title, message, contextMetadata, true)
+              }
+            />
+          )}
 
-        {currentTab === 'analytics' && (
-          <AnalyticsView
-            activeUnit={activeUnit}
-            unitName={activeUnit.name}
-            staff={activeUnit.staff}
-            criteria={activeUnit.criteria}
-            activeMonth={activeMonth}
-            oa={oa}
-            unplannedEvents={unplannedEvents}
-            onLogUnplannedEvent={handleLogUnplannedEvent}
-            onAutoReplaceEvent={handleAutoReplaceEvent}
-          />
-        )}
+          {currentTab === 'analytics' && (
+            <AnalyticsView
+              activeUnit={activeUnit}
+              unitName={activeUnit.name}
+              staff={activeUnit.staff}
+              criteria={activeUnit.criteria}
+              activeMonth={activeMonth}
+              oa={oa}
+              unplannedEvents={unplannedEvents}
+              onLogUnplannedEvent={handleLogUnplannedEvent}
+              onAutoReplaceEvent={handleAutoReplaceEvent}
+            />
+          )}
 
-        {currentTab === 'pssuq' && (
-          <PSSUQView submissions={pssuqSubmissions} onSubmitSurvey={handleSubmitPSSUQ} />
-        )}
+          {currentTab === 'pssuq' && (
+            <PSSUQView submissions={pssuqSubmissions} onSubmitSurvey={handleSubmitPSSUQ} />
+          )}
 
-        {currentTab === 'admin' && canManageAuthAdmin(authUser.role) && (
-          <AdminView currentUser={authUser} staff={activeUnit.staff} />
-        )}
+          {currentTab === 'admin' && canManageAuthAdmin(authUser.role) && (
+            <AdminView currentUser={authUser} staff={activeUnit.staff} />
+          )}
+        </Suspense>
       </main>
 
       {/* Quiet Institutional Footer */}
@@ -2137,23 +2161,27 @@ export default function App() {
             )}
           </button>
 
-          <LineNotifyDrawer
-            key={isLineDrawerOpen ? `open-${lineDrawerTab}` : 'closed'}
-            isOpen={isLineDrawerOpen}
-            onClose={() => setIsLineDrawerOpen(false)}
-            state={lineNotifyState}
-            memberCount={activeUnit.staff.filter((s) => s.active).length}
-            initialTab={lineDrawerTab}
-            authToken={authToken}
-            onUpdateDraft={handleUpdateLineDraft}
-            onDiscardDraft={handleDiscardLineDraft}
-            onConfirmSendDraft={handleConfirmSendLineDraft}
-            onCreateCustomDraft={(eventType, title, message) =>
-              createLineDraftInternal(eventType, title, message, undefined, true)
-            }
-            onUpdateSettings={handleUpdateLineSettings}
-            onClearMessages={handleClearLineMessages}
-          />
+          {isLineDrawerOpen && (
+            <Suspense fallback={null}>
+              <LineNotifyDrawer
+                key={`open-${lineDrawerTab}`}
+                isOpen={isLineDrawerOpen}
+                onClose={() => setIsLineDrawerOpen(false)}
+                state={lineNotifyState}
+                memberCount={activeUnit.staff.filter((s) => s.active).length}
+                initialTab={lineDrawerTab}
+                authToken={authToken}
+                onUpdateDraft={handleUpdateLineDraft}
+                onDiscardDraft={handleDiscardLineDraft}
+                onConfirmSendDraft={handleConfirmSendLineDraft}
+                onCreateCustomDraft={(eventType, title, message) =>
+                  createLineDraftInternal(eventType, title, message, undefined, true)
+                }
+                onUpdateSettings={handleUpdateLineSettings}
+                onClearMessages={handleClearLineMessages}
+              />
+            </Suspense>
+          )}
         </>
       )}
     </div>
