@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   CheckCircle2,
+  ClipboardList,
   GripVertical,
   MessageSquare,
   Minus,
@@ -36,10 +37,13 @@ import {
   getBennerFromYears,
   getDaysInMonth,
   getShiftsInCode,
+  isExcludedFromERService,
   isLeaveCode,
+  isServiceStaff,
   THAI_MONTHS,
 } from '../utils/optimizer';
 import { buildAuthHeaders } from '../utils/rbac';
+import { ShiftAssignmentExportModal } from './ShiftAssignmentExportModal';
 
 interface RealTimeDashboardViewProps {
   staff: StaffMember[];
@@ -146,6 +150,7 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
   const [dragStaffId, setDragStaffId] = useState<string | null>(null);
   const [showCallInModal, setShowCallInModal] = useState(false);
   const [showThresholdEditor, setShowThresholdEditor] = useState(false);
+  const [showAssignmentModal, setShowAssignmentModal] = useState(false);
 
   const [scenarioPrompt, setScenarioPrompt] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -157,7 +162,11 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
     if (selectedDay > daysInMonth) setSelectedDay(daysInMonth);
   }, [daysInMonth, selectedDay]);
 
-  const activeStaff = useMemo(() => staff.filter((s) => s.active), [staff]);
+  const activeStaff = useMemo(() => staff.filter((s) => isServiceStaff(s)), [staff]);
+  const excludedAdminStaff = useMemo(
+    () => staff.filter((s) => s.active && isExcludedFromERService(s)),
+    [staff]
+  );
 
   // Pull actual on-duty staff from active monthly roster for selectedDay & selectedShift
   const onDutyStaff = useMemo(() => {
@@ -603,6 +612,15 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
               </button>
             ))}
           </div>
+
+          {excludedAdminStaff.length > 0 && (
+            <span
+              title={excludedAdminStaff.map((s) => `${s.prefix}${s.firstName} ${s.lastName}`).join(', ')}
+              className="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              ไม่นับ Service ER: {excludedAdminStaff.length} คน (บริหาร)
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1504,16 +1522,26 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
               {SHIFT_TIME_LABELS[selectedShift]} ({onDutyStaff.length} คน)
             </p>
           </div>
-          {canOperate && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowCallInModal(true)}
-              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              onClick={() => setShowAssignmentModal(true)}
+              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-teal-200 bg-teal-50 px-3.5 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-800/70 dark:bg-teal-950/50 dark:text-teal-200 dark:hover:bg-teal-900/60"
             >
-              <UserPlus className="h-3.5 w-3.5" />
-              เรียกบุคลากรเสริม ({availableOffDutyStaff.length})
+              <ClipboardList className="h-3.5 w-3.5" />
+              สร้างไฟล์มอบหมายงานเวรนี้
             </button>
-          )}
+            {canOperate && (
+              <button
+                type="button"
+                onClick={() => setShowCallInModal(true)}
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                เรียกบุคลากรเสริม ({availableOffDutyStaff.length})
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
@@ -1665,6 +1693,24 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showAssignmentModal && (
+        <ShiftAssignmentExportModal
+          activeUnit={{
+            id: 'buriram-er',
+            name: 'ห้องฉุกเฉิน (ER)',
+            staff,
+            criteria,
+            months: { [activeMonth.key]: activeMonth },
+          }}
+          activeMonth={activeMonth}
+          initialDay={selectedDay}
+          initialShift={selectedShift}
+          initialZoneOverrides={zoneOverrides}
+          canEditAssignments={canOperate}
+          onClose={() => setShowAssignmentModal(false)}
+        />
       )}
     </div>
   );

@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { BrandMarkImage } from './BrandLogo';
 import type {
   MonthRecord,
   OAReport,
@@ -28,7 +29,10 @@ import {
   getThaiPublicHolidayName,
   getWeekdayIndex,
   isDoubleShift,
+  isExcludedFromERService,
+  isFixedClerkWardStaff,
   isLeaveCode,
+  isServiceStaff,
   isWeekend,
   SHIFT_TIME_DEFINITIONS,
   THAI_MONTHS,
@@ -224,7 +228,11 @@ export const MonthlyPdfReportModal: React.FC<MonthlyPdfReportModalProps> = ({
         member,
         shortName: formatStaffShortName(member),
         fullName: `${member.prefix}${member.firstName} ${member.lastName}`,
-        roleLabel: getProfessionDisplay(member),
+        roleLabel: isFixedClerkWardStaff(member)
+          ? 'Clerk ward (เวรเช้าวันปกติ)'
+          : isExcludedFromERService(member)
+          ? `${getProfessionDisplay(member)} · บริหาร(ไม่นับ ER)`
+          : getProfessionDisplay(member),
         permissionsLabel: perms.length > 0 ? perms.join(', ') : '—',
         night,
         morning,
@@ -299,6 +307,7 @@ export const MonthlyPdfReportModal: React.FC<MonthlyPdfReportModalProps> = ({
       let bCount = 0;
       let workingStaff = 0;
       for (const member of scopedStaff) {
+        if (!isServiceStaff(member)) continue;
         const code = activeMonth.schedule[member.id]?.[day]?.code || '';
         const shifts = getShiftsInCode(code);
         if (shifts.length > 0) workingStaff++;
@@ -497,20 +506,23 @@ export const MonthlyPdfReportModal: React.FC<MonthlyPdfReportModalProps> = ({
               <div>
                 {/* Official Document Header */}
                 <header className="flex items-start justify-between border-b-2 border-[#0f766e] pb-2.5">
-                  <div>
-                    <div className="text-[10px] font-semibold tracking-wide text-[#0f766e]">
-                      โรงพยาบาลบุรีรัมย์ · กลุ่มภารกิจด้านการพยาบาล · หน่วยงาน{reportUnitName}
-                    </div>
-                    <h1 className="mt-0.5 text-[16px] font-bold text-[#0f172a]">
-                      รายงานสรุปภาระงานและจำนวนเวรปฏิบัติงานรายเดือน (ด / ช / บ)
-                    </h1>
-                    <div className="mt-0.5 text-[11px] text-[#475569]">
-                      ประจำเดือน{' '}
-                      <span className="font-semibold text-[#0f172a]">
-                        {monthName} พ.ศ. {activeMonth.yearBE}
-                      </span>{' '}
-                      ({daysInMonth} วัน) · ขอบเขต: {scopeLabel} · บันทึกตารางเวรล่าสุด:{' '}
-                      {activeMonth.savedAt}
+                  <div className="flex items-start gap-2.5">
+                    <BrandMarkImage size={42} className="mt-0.5 rounded-lg" />
+                    <div>
+                      <div className="text-[10px] font-semibold tracking-wide text-[#0f766e]">
+                        โรงพยาบาลบุรีรัมย์ · กลุ่มภารกิจด้านการพยาบาล · หน่วยงาน{reportUnitName}
+                      </div>
+                      <h1 className="mt-0.5 text-[16px] font-bold text-[#0f172a]">
+                        รายงานสรุปภาระงานและจำนวนเวรปฏิบัติงานรายเดือน (ด / ช / บ)
+                      </h1>
+                      <div className="mt-0.5 text-[11px] text-[#475569]">
+                        ประจำเดือน{' '}
+                        <span className="font-semibold text-[#0f172a]">
+                          {monthName} พ.ศ. {activeMonth.yearBE}
+                        </span>{' '}
+                        ({daysInMonth} วัน) · ขอบเขต: {scopeLabel} · บันทึกตารางเวรล่าสุด:{' '}
+                        {activeMonth.savedAt}
+                      </div>
                     </div>
                   </div>
                   <div className="text-right text-[10px] text-[#475569]">

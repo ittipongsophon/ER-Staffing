@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  ClipboardList,
   Copy,
   Download,
   FileDown,
@@ -19,6 +20,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  ReceiptText,
   Redo2,
   Save,
   ShieldCheck,
@@ -40,9 +42,12 @@ import type {
   ShiftCell,
   ShiftCode,
   ShiftCriteria,
+  ShiftSubstitutionEntry,
+  ShiftSwapRequest,
   StaffMember,
   ThemeMode,
   UnitWorkspace,
+  UnplannedEvent,
 } from '../types/staffing';
 import {
   canApproveMonthlyRoster,
@@ -61,7 +66,11 @@ import {
   getShiftsInCode,
   getWeekdayIndex,
   isDoubleShift,
+  isEditableWeekdayMorningStaff,
+  isExcludedFromERService,
+  isFixedClerkWardStaff,
   isLeaveCode,
+  isServiceStaff,
   isWeekend,
   SHIFT_TIME_DEFINITIONS,
   type ShiftSafetyDeficit,
@@ -78,6 +87,9 @@ import {
 } from './RosterModals';
 import { MonthlyPdfReportModal } from './MonthlyPdfReportModal';
 import { ErNoticeRosterPdfModal } from './ErNoticeRosterPdfModal';
+import { ReimbursementExportModal } from './ReimbursementExportModal';
+import { ShiftAssignmentExportModal } from './ShiftAssignmentExportModal';
+import { formatCellOTTag, getCellOTShifts, isCellMarkedOT } from '../utils/reimbursementExport';
 
 interface RosterViewProps {
   units: UnitWorkspace[];
@@ -97,6 +109,10 @@ interface RosterViewProps {
   onImportUnitJSON: (file: File) => void;
   onSelectMonth: (yearBE: number, monthIndex: number) => void;
   onUpdateCell: (staffId: string, day: number, cell: ShiftCell | null) => void;
+  onBatchUpdateCells: (
+    updates: Array<{ staffId: string; day: number; cell: ShiftCell | null }>,
+    toastMessage?: string
+  ) => void;
   onUpdateStaff: (nextStaff: StaffMember[]) => void;
   onUpdateCriteria: (nextCriteria: ShiftCriteria) => void;
   onAutoFillRemaining: () => void;
@@ -106,6 +122,10 @@ interface RosterViewProps {
   onToggleMonthApproval: () => void;
   onToggleChecklist: (itemId: string) => void;
   onCycleTheme: () => void;
+  shiftSwaps: ShiftSwapRequest[];
+  unplannedEvents: UnplannedEvent[];
+  onLockPlannedSchedule: () => void;
+  onSaveSubstitutions: (entries: ShiftSubstitutionEntry[]) => void;
   statusBanner: string | null;
 }
 
@@ -151,6 +171,7 @@ export const RosterView: React.FC<RosterViewProps> = ({
   onImportUnitJSON,
   onSelectMonth,
   onUpdateCell,
+  onBatchUpdateCells,
   onUpdateStaff,
   onUpdateCriteria,
   onAutoFillRemaining,
@@ -160,6 +181,10 @@ export const RosterView: React.FC<RosterViewProps> = ({
   onToggleMonthApproval,
   onToggleChecklist,
   onCycleTheme,
+  shiftSwaps,
+  unplannedEvents,
+  onLockPlannedSchedule,
+  onSaveSubstitutions,
   statusBanner,
 }) => {
   const canEditRoster = canEditRosterSchedule(currentUser.role);
@@ -170,7 +195,17 @@ export const RosterView: React.FC<RosterViewProps> = ({
   const [monthMenuOpen, setMonthMenuOpen] = useState(false);
   const [pickerYearBE, setPickerYearBE] = useState(activeMonth.yearBE);
   const [activeModal, setActiveModal] = useState<
-    null | 'staff' | 'staff-add' | 'criteria' | 'oa' | 'counts' | 'checklist' | 'pdf-report' | 'er-notice-pdf'
+    | null
+    | 'staff'
+    | 'staff-add'
+    | 'criteria'
+    | 'oa'
+    | 'counts'
+    | 'checklist'
+    | 'pdf-report'
+    | 'er-notice-pdf'
+    | 'reimbursement'
+    | 'shift-assignment'
   >(null);
   const [erNoticePdfAction, setErNoticePdfAction] = useState<'preview' | 'download' | 'print'>('preview');
   const [unitNamePrompt, setUnitNamePrompt] = useState<{
@@ -182,6 +217,7 @@ export const RosterView: React.FC<RosterViewProps> = ({
   const [dutyFilter, setDutyFilter] = useState<'ALL' | 'RG' | 'EMS' | '1669'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [offPaintMode, setOffPaintMode] = useState(false);
+  const [otPaintMode, setOtPaintMode] = useState(false);
   const [selectedReadinessDay, setSelectedReadinessDay] = useState(1);
   const [editingCell, setEditingCell] = useState<{
     staffId: string;
@@ -356,6 +392,7 @@ export const RosterView: React.FC<RosterViewProps> = ({
         rg: { ด: 0, ช: 0, บ: 0 },
       };
       for (const s of activeStaff) {
+        if (!isServiceStaff(s)) continue;
         const shifts = getShiftsInCode(activeMonth.schedule[s.id]?.[d]?.code);
         if (shifts.length === 0) continue;
         const canEms = canPerformEMS(s);
@@ -467,13 +504,22 @@ export const RosterView: React.FC<RosterViewProps> = ({
           : 'rounded-[3px] bg-cyan-100 px-1 text-cyan-800 dark:bg-cyan-950/70 dark:text-cyan-300';
     }
 
+    const otTag = formatCellOTTag(cell);
+
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center">
+      <div className="relative flex h-full w-full flex-col items-center justify-center">
         <span
-          className={`flex h-5 w-6 items-center justify-center rounded-[5px] text-[11px] leading-none shadow-2xs ${bg}`}
+          className={`flex h-5 w-6 items-center justify-center rounded-[5px] text-[11px] leading-none shadow-2xs ${bg} ${
+            otTag ? 'ring-[1.5px] ring-rose-500 ring-offset-0' : ''
+          }`}
         >
           {code}
         </span>
+        {otTag && (
+          <span className="mt-0.5 rounded-[3px] bg-rose-600 px-1 font-mono text-[8px] font-bold leading-tight text-white">
+            {otTag}
+          </span>
+        )}
         {cell.duty && (
           <span
             className={`mt-0.5 font-mono text-[8.5px] font-bold leading-tight ${dutyClass}`}
@@ -825,6 +871,26 @@ export const RosterView: React.FC<RosterViewProps> = ({
               <Printer className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
               <span className="hidden sm:inline">พิมพ์ติดประกาศ A4</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveModal('reimbursement')}
+              title="ส่งออกชุดเอกสารทำเบิกค่าตอบแทน (ฉบับก่อนขึ้นจริง + สรุปขึ้นจริง + รายงานแทนเวรพร้อมเหตุผล) เป็น Excel CSV และ PDF"
+              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-900/60"
+            >
+              <ReceiptText className="h-3.5 w-3.5 text-amber-700 dark:text-amber-300" />
+              <span className="hidden sm:inline">ส่งออกทำเบิก</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveModal('shift-assignment')}
+              title="สร้างไฟล์แสดงการมอบหมายงานรายเวร (หัวหน้าเวร โซน ER 5 ระดับ หน้าที่ EMS/1669/RG/SV และช่องลงชื่อรับทราบ) เป็น PDF และ Excel CSV"
+              className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-teal-500 hover:bg-teal-50 hover:text-teal-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-teal-500 dark:hover:bg-teal-950/50 dark:hover:text-teal-200"
+            >
+              <ClipboardList className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+              <span className="hidden sm:inline">ใบมอบหมายงานรายเวร</span>
+            </button>
           </div>
         </div>
 
@@ -1102,22 +1168,47 @@ export const RosterView: React.FC<RosterViewProps> = ({
               );
             })}
             {canEditRoster && (
-              <button
-                type="button"
-                onClick={() => setOffPaintMode((v) => !v)}
-                aria-pressed={offPaintMode}
-                title="เปิดโหมดคลิกกำหนดวันหยุด (OFF) สีแดงอย่างรวดเร็ว — AI จะไม่จัดเวรทับวันที่กำหนดไว้"
-                className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
-                  offPaintMode
-                    ? 'border-red-600 bg-red-50 text-red-700 ring-1 ring-red-500/30 dark:border-red-500 dark:bg-red-950/60 dark:text-red-200'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-red-300 hover:bg-red-50/60 hover:text-red-700 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-300 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-300'
-                }`}
-              >
-                <span className="rounded-[4px] bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white">
-                  OFF
-                </span>
-                <span>{offPaintMode ? 'กำลังกำหนดวันหยุด (คลิกช่อง)' : 'กำหนดวันหยุด (OFF)'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOffPaintMode((v) => !v);
+                    setOtPaintMode(false);
+                  }}
+                  aria-pressed={offPaintMode}
+                  title="เปิดโหมดคลิกกำหนดวันหยุด (OFF) สีแดงอย่างรวดเร็ว — AI จะไม่จัดเวรทับวันที่กำหนดไว้"
+                  className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                    offPaintMode
+                      ? 'border-red-600 bg-red-50 text-red-700 ring-1 ring-red-500/30 dark:border-red-500 dark:bg-red-950/60 dark:text-red-200'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-red-300 hover:bg-red-50/60 hover:text-red-700 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-300 dark:hover:border-red-800 dark:hover:bg-red-950/40 dark:hover:text-red-300'
+                  }`}
+                >
+                  <span className="rounded-[4px] bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white">
+                    OFF
+                  </span>
+                  <span>{offPaintMode ? 'กำลังกำหนดวันหยุด (คลิกช่อง)' : 'กำหนดวันหยุด (OFF)'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOtPaintMode((v) => !v);
+                    setOffPaintMode(false);
+                  }}
+                  aria-pressed={otPaintMode}
+                  title="เปิดโหมดคลิกช่องเวรเพื่อระบุ/ยกเลิกเวรเบิกเป็น OT (ค่าล่วงเวลา)"
+                  className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                    otPaintMode
+                      ? 'border-rose-600 bg-rose-50 text-rose-800 ring-1 ring-rose-500/30 dark:border-rose-500 dark:bg-rose-950/60 dark:text-rose-200'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-rose-300 hover:bg-rose-50/60 hover:text-rose-700 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-300 dark:hover:border-rose-800 dark:hover:bg-rose-950/40 dark:hover:text-rose-300'
+                  }`}
+                >
+                  <span className="rounded-[4px] bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white">
+                    OT
+                  </span>
+                  <span>{otPaintMode ? 'กำลังระบุเวร OT (คลิกช่องเวร)' : 'ระบุเวรเบิก OT'}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1169,6 +1260,13 @@ export const RosterView: React.FC<RosterViewProps> = ({
           </span>
           <span aria-hidden="true">·</span>
           <span>ล/ป/ก วันลา</span>
+          <span aria-hidden="true">·</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-flex h-4 items-center justify-center rounded-[3px] bg-rose-600 px-1 font-mono text-[9px] font-bold text-white">
+              OT
+            </span>
+            <span>เวรเบิกเป็นค่าล่วงเวลา (OT)</span>
+          </span>
           <span aria-hidden="true">·</span>
           <span className="inline-flex items-center gap-1">
             <span className="inline-block h-3.5 w-3.5 rounded-[3px] ring-2 ring-red-500" />
@@ -1353,6 +1451,22 @@ export const RosterView: React.FC<RosterViewProps> = ({
                                 <span className="truncate font-medium text-slate-900 dark:text-slate-100">
                                   {formatStaffShortName(member)}
                                 </span>
+                                {isExcludedFromERService(member) && (
+                                  <span
+                                    title="มีภาระงานบริหารหน่วยงาน — ไม่นับเป็นอัตรากำลังที่ service ที่ ER ในทุกเดือน"
+                                    className="inline-flex shrink-0 items-center rounded-[4px] border border-amber-300 bg-amber-50 px-1 py-0.5 text-[9px] font-semibold leading-none text-amber-800 dark:border-amber-700/80 dark:bg-amber-950/70 dark:text-amber-300"
+                                  >
+                                    บริหาร·ไม่นับ ER
+                                  </span>
+                                )}
+                                {isFixedClerkWardStaff(member) && (
+                                  <span
+                                    title="Clerk ward — หยุดตรงตามวันหยุดราชการและ ส-อา · เวรเช้าวันปกติ ไม่ต่อเวรใดๆ ทุกเดือน"
+                                    className="inline-flex shrink-0 items-center rounded-[4px] border border-sky-300 bg-sky-50 px-1 py-0.5 text-[9px] font-semibold leading-none text-sky-800 dark:border-sky-700/80 dark:bg-sky-950/70 dark:text-sky-300"
+                                  >
+                                    Clerk ward
+                                  </span>
+                                )}
                                 {canPerformERRegistry(member) && (
                                   <span
                                     title="มีสิทธิ์ปฏิบัติหน้าที่ ER Registry (RG)"
@@ -1420,6 +1534,19 @@ export const RosterView: React.FC<RosterViewProps> = ({
                                   }
                                   return;
                                 }
+                                if (otPaintMode) {
+                                  if (isFixedClerkWardStaff(member)) return;
+                                  const working = getShiftsInCode(cell?.code);
+                                  if (working.length === 0 || !cell) return;
+                                  const currentlyOT = isCellMarkedOT(cell);
+                                  const nextCell: ShiftCell = {
+                                    ...cell,
+                                    isOT: !currentlyOT,
+                                    otShifts: currentlyOT ? undefined : working,
+                                  };
+                                  onUpdateCell(member.id, day, nextCell);
+                                  return;
+                                }
                                 setEditingCell({
                                   staffId: member.id,
                                   staffName: formatStaffShortName(member),
@@ -1433,20 +1560,26 @@ export const RosterView: React.FC<RosterViewProps> = ({
                                   : !canEditRoster
                                   ? `${formatStaffShortName(member)} · วันที่ ${day} ${monthLabel} · ${formatShiftDescription(
                                       cell?.code
-                                    )}`
+                                    )}${formatCellOTTag(cell) ? ` (${formatCellOTTag(cell)})` : ''}`
                                   : offPaintMode
                                   ? `${formatStaffShortName(member)} · วันที่ ${day} ${monthLabel} — คลิกเพื่อ${
                                       cell?.code === 'OFF' ? 'ยกเลิก OFF' : 'กำหนดวันหยุด (OFF)'
                                     }`
+                                  : otPaintMode
+                                  ? `${formatStaffShortName(member)} · วันที่ ${day} ${monthLabel} — คลิกเพื่อ${
+                                      isCellMarkedOT(cell) ? 'ยกเลิกเบิก OT' : 'ระบุเวรเบิกเป็น OT'
+                                    }`
                                   : `${formatStaffShortName(member)} · วันที่ ${day} ${monthLabel} · ${formatShiftDescription(
                                       cell?.code
-                                    )}`
+                                    )}${formatCellOTTag(cell) ? ` · เบิก ${formatCellOTTag(cell)}` : ''}`
                               }
                               className={`h-10 border-r border-b border-slate-100 p-1 text-center align-middle transition-colors ${
                                 !canEditRoster
                                   ? 'cursor-default'
                                   : offPaintMode
                                   ? 'cursor-pointer hover:bg-red-50/80 dark:hover:bg-red-950/35'
+                                  : otPaintMode
+                                  ? 'cursor-pointer hover:bg-rose-50/80 dark:hover:bg-rose-950/35'
                                   : 'cursor-pointer hover:bg-teal-50/70 dark:hover:bg-teal-950/40'
                               } dark:border-slate-800/60 ${
                                 wknd ? 'bg-slate-50/70 dark:bg-slate-900/45' : ''
@@ -1667,58 +1800,98 @@ export const RosterView: React.FC<RosterViewProps> = ({
               </div>
             )}
 
-            <div className="mb-4">
-              <div className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-400">
-                เลือกรหัสเวรหรือวันลา
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {SHIFT_OPTIONS.map((opt) => {
-                  const selected =
-                    editingCell.current.code === opt.code ||
-                    (opt.code === 'ปช' && editingCell.current.code === 'อบรม');
-                  return (
-                    <button
-                      key={opt.label}
-                      type="button"
-                      onClick={() => {
-                        if (opt.code === '') {
-                          onUpdateCell(editingCell.staffId, editingCell.day, null);
-                          setEditingCell(null);
-                        } else {
-                          const nextCell: ShiftCell = {
-                            code: opt.code,
-                            duty:
-                              isLeaveCode(opt.code) || opt.code === 'OFF'
-                                ? ''
-                                : editingCell.current.duty || '',
-                          };
-                          setEditingCell({ ...editingCell, current: nextCell });
-                          onUpdateCell(editingCell.staffId, editingCell.day, nextCell);
-                        }
-                      }}
-                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
-                        selected
-                          ? 'border-teal-600 bg-teal-50 dark:border-teal-500 dark:bg-teal-950/50'
-                          : 'border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800/70'
-                      }`}
-                    >
-                      <span
-                        className={`inline-flex h-6 min-w-7 shrink-0 items-center justify-center rounded px-1 text-[11px] font-semibold ${opt.style}`}
-                      >
-                        {opt.label}
-                      </span>
-                      <span className="truncate text-[11px] text-slate-700 dark:text-slate-300">
-                        {opt.desc}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            {(() => {
+              const editingMember = activeStaff.find((s) => s.id === editingCell.staffId);
+              const isEditingClerkWard = editingMember
+                ? isFixedClerkWardStaff(editingMember)
+                : false;
+              const isEditingAdminDefault = editingMember
+                ? isEditableWeekdayMorningStaff(editingMember)
+                : false;
+              const availableShiftOptions = isEditingClerkWard
+                ? SHIFT_OPTIONS.filter(
+                    (opt) =>
+                      opt.code === 'ช' ||
+                      opt.code === 'OFF' ||
+                      opt.code === '' ||
+                      isLeaveCode(opt.code)
+                  )
+                : SHIFT_OPTIONS;
+
+              return (
+                <>
+                  {isEditingClerkWard && (
+                    <div className="mb-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 dark:border-sky-800/70 dark:bg-sky-950/40 dark:text-sky-200">
+                      ตำแหน่ง Clerk ward: กำหนดให้หยุด (OFF) ตรงตามวันหยุดราชการและ ส-อา และขึ้นเฉพาะเวรเช้า (ช) ในวันปกติ ไม่ต่อเวรหรือเบิก OT ใดๆ
+                    </div>
+                  )}
+                  {isEditingAdminDefault && (
+                    <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+                      บริหาร·ไม่นับ ER: ตั้งต้นเวรเช้าวันปกติ (ช) และหยุดวันหยุดราชการ/ส-อา แต่สามารถปรับเปลี่ยนเวร วันลา หน้าที่ และ OT ได้ตามจริง โดยยังคงไม่นับรวมอัตรากำลัง service ที่ ER
+                    </div>
+                  )}
+
+                  <div className="mb-4">
+                    <div className="mb-2 text-xs font-medium text-slate-600 dark:text-slate-400">
+                      เลือกรหัสเวรหรือวันลา
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {availableShiftOptions.map((opt) => {
+                        const selected =
+                          editingCell.current.code === opt.code ||
+                          (opt.code === 'ปช' && editingCell.current.code === 'อบรม');
+                        return (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            onClick={() => {
+                              if (opt.code === '') {
+                                onUpdateCell(editingCell.staffId, editingCell.day, null);
+                                setEditingCell(null);
+                              } else {
+                                const nextCell: ShiftCell = {
+                                  code: opt.code,
+                                  duty:
+                                    isEditingClerkWard ||
+                                    isLeaveCode(opt.code) ||
+                                    opt.code === 'OFF'
+                                      ? ''
+                                      : editingCell.current.duty || '',
+                                };
+                                setEditingCell({ ...editingCell, current: nextCell });
+                                onUpdateCell(editingCell.staffId, editingCell.day, nextCell);
+                              }
+                            }}
+                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                              selected
+                                ? 'border-teal-600 bg-teal-50 dark:border-teal-500 dark:bg-teal-950/50'
+                                : 'border-slate-200 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800/70'
+                            }`}
+                          >
+                            <span
+                              className={`inline-flex h-6 min-w-7 shrink-0 items-center justify-center rounded px-1 text-[11px] font-semibold ${opt.style}`}
+                            >
+                              {opt.label}
+                            </span>
+                            <span className="truncate text-[11px] text-slate-700 dark:text-slate-300">
+                              {opt.desc}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
 
             {editingCell.current.code &&
               !isLeaveCode(editingCell.current.code) &&
               editingCell.current.code !== 'OFF' &&
+              !(() => {
+                const m = activeStaff.find((s) => s.id === editingCell.staffId);
+                return m ? isFixedClerkWardStaff(m) : false;
+              })() &&
               (() => {
                 const editingMember = activeStaff.find((s) => s.id === editingCell.staffId);
                 const canDoRG = editingMember ? canPerformERRegistry(editingMember) : false;
@@ -1805,6 +1978,85 @@ export const RosterView: React.FC<RosterViewProps> = ({
                 );
               })()}
 
+            {getShiftsInCode(editingCell.current.code).length > 0 &&
+              !(() => {
+                const m = activeStaff.find((s) => s.id === editingCell.staffId);
+                return m ? isFixedClerkWardStaff(m) : false;
+              })() && (() => {
+              const workingShifts = getShiftsInCode(editingCell.current.code);
+              const currentOTShifts = getCellOTShifts(editingCell.current);
+              const isAllOT =
+                currentOTShifts.length === workingShifts.length && workingShifts.length > 0;
+              const isNoneOT = currentOTShifts.length === 0;
+
+              const applyOT = (nextOtShifts: Array<'ด' | 'ช' | 'บ'> | undefined) => {
+                const hasAny = Boolean(nextOtShifts && nextOtShifts.length > 0);
+                const nextCell: ShiftCell = {
+                  ...editingCell.current,
+                  isOT: hasAny,
+                  otShifts: hasAny ? nextOtShifts : undefined,
+                };
+                setEditingCell({ ...editingCell, current: nextCell });
+                onUpdateCell(editingCell.staffId, editingCell.day, nextCell);
+              };
+
+              return (
+                <div className="mb-4 border-t border-slate-100 pt-3 dark:border-slate-800">
+                  <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400">
+                    <span>ประเภทการเบิกค่าตอบแทน (ระบุเป็น OT)</span>
+                    {!isNoneOT && (
+                      <span className="rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                        {formatCellOTTag(editingCell.current)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => applyOT(undefined)}
+                      className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        isNoneOT
+                          ? 'border-slate-700 bg-slate-800 text-white dark:border-slate-300 dark:bg-slate-200 dark:text-slate-900'
+                          : 'border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      เวรปกติ (ไม่เบิก OT)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyOT([...workingShifts])}
+                      className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        isAllOT
+                          ? 'border-rose-600 bg-rose-600 text-white'
+                          : 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200'
+                      }`}
+                    >
+                      {workingShifts.length > 1 ? 'เบิก OT ทั้ง 2 กะ' : 'ระบุเป็นเวรเบิก OT'}
+                    </button>
+                    {workingShifts.length > 1 &&
+                      workingShifts.map((sh) => {
+                        const onlyThis =
+                          currentOTShifts.length === 1 && currentOTShifts[0] === sh;
+                        return (
+                          <button
+                            key={`ot-sub-${sh}`}
+                            type="button"
+                            onClick={() => applyOT([sh])}
+                            className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                              onlyThis
+                                ? 'border-rose-600 bg-rose-600 text-white'
+                                : 'border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            เฉพาะเวร {sh} เป็น OT
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="flex justify-end">
               <button
                 type="button"
@@ -1873,6 +2125,29 @@ export const RosterView: React.FC<RosterViewProps> = ({
           activeUnit={activeUnit}
           activeMonth={activeMonth}
           initialAction={erNoticePdfAction}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+      {activeModal === 'reimbursement' && (
+        <ReimbursementExportModal
+          activeUnit={activeUnit}
+          activeMonth={activeMonth}
+          shiftSwaps={shiftSwaps}
+          unplannedEvents={unplannedEvents}
+          canManageBaseline={canEditRoster || canApproveMonth}
+          onLockPlannedSchedule={onLockPlannedSchedule}
+          onSaveSubstitutions={onSaveSubstitutions}
+          onUpdateCell={onUpdateCell}
+          onBatchUpdateCells={onBatchUpdateCells}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+      {activeModal === 'shift-assignment' && (
+        <ShiftAssignmentExportModal
+          activeUnit={activeUnit}
+          activeMonth={activeMonth}
+          initialDay={clampedReadinessDay}
+          canEditAssignments={canEditRoster || canApproveMonth}
           onClose={() => setActiveModal(null)}
         />
       )}

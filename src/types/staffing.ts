@@ -30,7 +30,13 @@ export interface ShiftCell {
   code: ShiftCode;
   duty?: SecondaryDuty;
   note?: string;
+  isOT?: boolean;
+  otShifts?: Array<'ด' | 'ช' | 'บ'>;
 }
+
+export type FixedSchedulePolicy =
+  | 'clerk_ward_weekday_morning'
+  | 'admin_weekday_morning_editable';
 
 export interface StaffMember {
   id: string;
@@ -45,6 +51,8 @@ export interface StaffMember {
   canDoRegistry?: boolean;
   canDoEMS?: boolean;
   canDo1669?: boolean;
+  excludeFromERService?: boolean;
+  fixedSchedulePolicy?: FixedSchedulePolicy;
   active: boolean;
 }
 
@@ -100,11 +108,39 @@ export interface MonthApproval {
   approvedAt?: string;
 }
 
+export type SubstitutionChangeType =
+  | 'swap'
+  | 'sudden_leave'
+  | 'unplanned_duty'
+  | 'call_in'
+  | 'manual_edit';
+
+export interface ShiftSubstitutionEntry {
+  id: string;
+  day: number;
+  shift: 'ด' | 'ช' | 'บ';
+  originalStaffId: string;
+  originalStaffName: string;
+  originalCode: ShiftCode;
+  actualOriginalStaffCode?: ShiftCode;
+  replacementStaffId?: string;
+  replacementStaffName: string;
+  replacementOriginalCode?: ShiftCode;
+  changeType: SubstitutionChangeType;
+  reason: string;
+  approvedBy?: string;
+  recordedAt?: string;
+}
+
 export interface MonthRecord {
   key: string; // e.g., "2569-12" (Buddhist year - 2-digit month)
   yearBE: number;
   monthIndex: number; // 0..11
   schedule: MonthSchedule;
+  plannedSchedule?: MonthSchedule;
+  plannedLockedAt?: string;
+  plannedLockedBy?: string;
+  substitutions?: ShiftSubstitutionEntry[];
   savedAt: string;
   checklistDone: Record<string, boolean>;
   approval?: MonthApproval;

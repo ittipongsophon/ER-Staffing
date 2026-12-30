@@ -61,6 +61,7 @@ export const BLUEPRINT_LIMITS = {
   DETAIL_MAX: 300,
   UNIT_NAME_MAX: 120,
   STAFF_LIST_MAX: 150,
+  SUBSTITUTIONS_MAX: 200,
 } as const;
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -636,21 +637,11 @@ export async function syncWorkspaceUnitToFirestore(unit: UnitWorkspace): Promise
   }
 }
 
-export async function syncWorkspaceMonthToFirestore(
-  unitIdRaw: string,
-  month: MonthRecord,
-  mode: 'schedule' | 'approval' | 'full' = 'schedule'
-): Promise<void> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) return;
-  const unitId = sanitizeIdSegment(unitIdRaw);
-  const monthKey = sanitizeIdSegment(month.key);
-  const monthRef = doc(db, 'workspaces', unitId, 'months', monthKey);
-  const monthPath = `workspaces/${unitId}/months/${monthKey}`;
-
-  // Convert numeric day keys in schedule map to string keys for Firestore native map
+function serializeScheduleForFirestore(
+  schedule?: MonthRecord['schedule']
+): Record<string, Record<string, unknown>> {
   const cleanSchedule: Record<string, Record<string, unknown>> = {};
-  for (const [staffId, daysMap] of Object.entries(month.schedule || {})) {
+  for (const [staffId, daysMap] of Object.entries(schedule || {})) {
     const cleanDays: Record<string, unknown> = {};
     for (const [dKey, cell] of Object.entries(daysMap || {})) {
       if (cell && cell.code) {
@@ -661,6 +652,45 @@ export async function syncWorkspaceMonthToFirestore(
       cleanSchedule[staffId] = cleanDays;
     }
   }
+  return cleanSchedule;
+}
+
+function hydrateScheduleFromFirestore(rawObj: unknown): MonthRecord['schedule'] {
+  const converted: MonthRecord['schedule'] = {};
+  const rawSched = (rawObj || {}) as Record<string, Record<string, unknown>>;
+  for (const [staffId, dayEntries] of Object.entries(rawSched)) {
+    const row: Record<number, any> = {};
+    for (const [dayKey, cellVal] of Object.entries(dayEntries || {})) {
+      const dayNum = Number.parseInt(dayKey, 10);
+      if (!Number.isNaN(dayNum)) {
+        row[dayNum] = cellVal;
+      }
+    }
+    converted[staffId] = row;
+  }
+  return converted;
+}
+
+export async function syncWorkspaceMonthToFirestore(
+  unitIdRaw: string,
+  month: MonthRecord,
+  mode: 'schedule' | 'approval' | 'baseline' | 'full' = 'schedule'
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const unitId = sanitizeIdSegment(unitIdRaw);
+  const monthKey = sanitizeIdSegment(month.key);
+  const monthRef = doc(db, 'workspaces', unitId, 'months', monthKey);
+  const monthPath = `workspaces/${unitId}/months/${monthKey}`;
+
+  const cleanSchedule = serializeScheduleForFirestore(month.schedule);
+  const hasPlanned = Boolean(month.plannedSchedule);
+  const cleanPlannedSchedule = hasPlanned
+    ? serializeScheduleForFirestore(month.plannedSchedule)
+    : undefined;
+  const boundedSubstitutions = Array.isArray(month.substitutions)
+    ? stripUndefinedDeep(month.substitutions.slice(0, BLUEPRINT_LIMITS.SUBSTITUTIONS_MAX))
+    : undefined;
 
   try {
     const existingSnap = await getDoc(monthRef);
@@ -668,6 +698,26 @@ export async function syncWorkspaceMonthToFirestore(
       if (mode === 'approval') {
         await updateDoc(monthRef, {
           approval: stripUndefinedDeep(month.approval || { status: 'draft' }),
+          ...(cleanPlannedSchedule ? { plannedSchedule: cleanPlannedSchedule } : {}),
+          ...(month.plannedLockedAt
+            ? { plannedLockedAt: clampStr(month.plannedLockedAt, BLUEPRINT_LIMITS.LABEL_MAX) }
+            : {}),
+          ...(month.plannedLockedBy
+            ? { plannedLockedBy: clampStr(month.plannedLockedBy, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) }
+            : {}),
+          updatedByUid: uid,
+          updatedAtTs: serverTimestamp(),
+        });
+      } else if (mode === 'baseline') {
+        await updateDoc(monthRef, {
+          ...(cleanPlannedSchedule ? { plannedSchedule: cleanPlannedSchedule } : {}),
+          ...(month.plannedLockedAt
+            ? { plannedLockedAt: clampStr(month.plannedLockedAt, BLUEPRINT_LIMITS.LABEL_MAX) }
+            : {}),
+          ...(month.plannedLockedBy
+            ? { plannedLockedBy: clampStr(month.plannedLockedBy, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) }
+            : {}),
+          ...(boundedSubstitutions !== undefined ? { substitutions: boundedSubstitutions } : {}),
           updatedByUid: uid,
           updatedAtTs: serverTimestamp(),
         });
@@ -676,6 +726,14 @@ export async function syncWorkspaceMonthToFirestore(
           schedule: cleanSchedule,
           savedAt: clampStr(month.savedAt || formatThaiDateTimeLabel(), BLUEPRINT_LIMITS.LABEL_MAX),
           checklistDone: stripUndefinedDeep(month.checklistDone || {}),
+          ...(cleanPlannedSchedule ? { plannedSchedule: cleanPlannedSchedule } : {}),
+          ...(month.plannedLockedAt
+            ? { plannedLockedAt: clampStr(month.plannedLockedAt, BLUEPRINT_LIMITS.LABEL_MAX) }
+            : {}),
+          ...(month.plannedLockedBy
+            ? { plannedLockedBy: clampStr(month.plannedLockedBy, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) }
+            : {}),
+          ...(boundedSubstitutions !== undefined ? { substitutions: boundedSubstitutions } : {}),
           updatedByUid: uid,
           updatedAtTs: serverTimestamp(),
         });
@@ -686,6 +744,14 @@ export async function syncWorkspaceMonthToFirestore(
         yearBE: month.yearBE,
         monthIndex: month.monthIndex,
         schedule: cleanSchedule,
+        ...(cleanPlannedSchedule ? { plannedSchedule: cleanPlannedSchedule } : {}),
+        ...(month.plannedLockedAt
+          ? { plannedLockedAt: clampStr(month.plannedLockedAt, BLUEPRINT_LIMITS.LABEL_MAX) }
+          : {}),
+        ...(month.plannedLockedBy
+          ? { plannedLockedBy: clampStr(month.plannedLockedBy, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX) }
+          : {}),
+        ...(boundedSubstitutions !== undefined ? { substitutions: boundedSubstitutions } : {}),
         savedAt: clampStr(month.savedAt || formatThaiDateTimeLabel(), BLUEPRINT_LIMITS.LABEL_MAX),
         checklistDone: stripUndefinedDeep(month.checklistDone || {}),
         ...(month.approval ? { approval: stripUndefinedDeep(month.approval) } : {}),
@@ -711,23 +777,25 @@ export async function loadWorkspacesFromFirestore(): Promise<UnitWorkspace[]> {
       const months: Record<string, MonthRecord> = {};
       for (const md of monthsSnap.docs) {
         const mData = md.data();
-        const convertedSchedule: MonthRecord['schedule'] = {};
-        const rawSched = (mData.schedule || {}) as Record<string, Record<string, unknown>>;
-        for (const [staffId, dayEntries] of Object.entries(rawSched)) {
-          const row: Record<number, any> = {};
-          for (const [dayKey, cellVal] of Object.entries(dayEntries || {})) {
-            const dayNum = Number.parseInt(dayKey, 10);
-            if (!Number.isNaN(dayNum)) {
-              row[dayNum] = cellVal;
-            }
-          }
-          convertedSchedule[staffId] = row;
-        }
+        const convertedSchedule = hydrateScheduleFromFirestore(mData.schedule);
+        const convertedPlanned = mData.plannedSchedule
+          ? hydrateScheduleFromFirestore(mData.plannedSchedule)
+          : undefined;
         months[md.id] = {
           key: String(mData.key || md.id),
           yearBE: Number(mData.yearBE) || 2569,
           monthIndex: Number(mData.monthIndex) || 0,
           schedule: convertedSchedule,
+          ...(convertedPlanned ? { plannedSchedule: convertedPlanned } : {}),
+          ...(typeof mData.plannedLockedAt === 'string' && mData.plannedLockedAt
+            ? { plannedLockedAt: mData.plannedLockedAt }
+            : {}),
+          ...(typeof mData.plannedLockedBy === 'string' && mData.plannedLockedBy
+            ? { plannedLockedBy: mData.plannedLockedBy }
+            : {}),
+          ...(Array.isArray(mData.substitutions)
+            ? { substitutions: mData.substitutions as MonthRecord['substitutions'] }
+            : {}),
           savedAt: String(mData.savedAt || 'ยังไม่บันทึก'),
           checklistDone: (mData.checklistDone || {}) as Record<string, boolean>,
           approval: mData.approval as MonthRecord['approval'] | undefined,

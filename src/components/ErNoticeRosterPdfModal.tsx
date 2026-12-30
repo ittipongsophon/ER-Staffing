@@ -9,6 +9,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { BrandMarkImage } from './BrandLogo';
 import type {
   MonthRecord,
   Profession,
@@ -22,7 +23,10 @@ import {
   getShiftsInCode,
   getThaiPublicHolidayName,
   getWeekdayIndex,
+  isExcludedFromERService,
+  isFixedClerkWardStaff,
   isLeaveCode,
+  isServiceStaff,
   SHIFT_TIME_DEFINITIONS,
   THAI_MONTHS,
   THAI_MONTHS_SHORT,
@@ -198,6 +202,7 @@ export const ErNoticeRosterPdfModal: React.FC<ErNoticeRosterPdfModalProps> = ({
       let cCount = 0;
       let bCount = 0;
       for (const member of orderedScopedStaff) {
+        if (!isServiceStaff(member)) continue;
         const code = activeMonth.schedule[member.id]?.[day]?.code || '';
         const shifts = getShiftsInCode(code);
         for (const sh of shifts) {
@@ -503,21 +508,24 @@ export const ErNoticeRosterPdfModal: React.FC<ErNoticeRosterPdfModalProps> = ({
               </div>
 
               <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="text-[10px] font-semibold tracking-wide text-[#0f766e]">
-                    {hospitalTitle}
-                  </div>
-                  <h1 className="mt-0.5 text-[16px] font-bold tracking-tight text-[#0f172a]">
-                    ประกาศตารางปฏิบัติงานประจำเดือน {monthName} พ.ศ. {activeMonth.yearBE}
-                  </h1>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10.5px] text-[#334155]">
-                    <span className="font-semibold text-[#0f172a]">
-                      หน่วยงาน: {noticeUnitTitle}
-                    </span>
-                    <span>·</span>
-                    <span>บุคลากรในตาราง {orderedScopedStaff.length} คน</span>
-                    <span>·</span>
-                    <span>ปรับปรุงล่าสุด: {activeMonth.savedAt}</span>
+                <div className="flex items-start gap-2.5">
+                  <BrandMarkImage size={42} className="mt-0.5 rounded-lg" />
+                  <div>
+                    <div className="text-[10px] font-semibold tracking-wide text-[#0f766e]">
+                      {hospitalTitle}
+                    </div>
+                    <h1 className="mt-0.5 text-[16px] font-bold tracking-tight text-[#0f172a]">
+                      ประกาศตารางปฏิบัติงานประจำเดือน {monthName} พ.ศ. {activeMonth.yearBE}
+                    </h1>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[10.5px] text-[#334155]">
+                      <span className="font-semibold text-[#0f172a]">
+                        หน่วยงาน: {noticeUnitTitle}
+                      </span>
+                      <span>·</span>
+                      <span>บุคลากรในตาราง {orderedScopedStaff.length} คน</span>
+                      <span>·</span>
+                      <span>ปรับปรุงล่าสุด: {activeMonth.savedAt}</span>
+                    </div>
                   </div>
                 </div>
 
@@ -694,7 +702,11 @@ export const ErNoticeRosterPdfModal: React.FC<ErNoticeRosterPdfModalProps> = ({
                           {formatStaffShortName(member)}
                         </td>
                         <td className="truncate border-r border-[#e2e8f0] px-1 text-center text-[7.5px] text-[#475569]">
-                          {grp.shortRole(member)}
+                          {isFixedClerkWardStaff(member)
+                            ? 'Clerk ward'
+                            : isExcludedFromERService(member)
+                            ? `${grp.shortRole(member)}·บริหาร`
+                            : grp.shortRole(member)}
                         </td>
 
                         {dayColumns.map((col) => {

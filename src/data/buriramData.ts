@@ -8,7 +8,15 @@ import type {
   UnitWorkspace,
   UnplannedEvent,
 } from '../types/staffing';
-import { autoFillRemainingShifts, getBennerFromYears, getDaysInMonth } from '../utils/optimizer';
+import {
+  applyFixedStaffSchedulesToMonth,
+  autoFillRemainingShifts,
+  getBennerFromYears,
+  getDaysInMonth,
+  isDefaultUnitAdminStaff,
+  isEditableWeekdayMorningStaff,
+  isFixedClerkWardStaff,
+} from '../utils/optimizer';
 
 export const BURIRAM_HISTORICAL_2567 = {
   totalAnnualVisits: 47845,
@@ -129,7 +137,24 @@ export const EXTRA_NOVICE_RNS: StaffMember[] = EXTRA_NOVICE_RN_SEEDS.map(
   })
 );
 
-// Buriram Hospital ER nursing workforce (61 RN [incl. 29 Novice] + 6 Paramedic + 10 AEMT + 13 NA = 90 total)
+export const DEFAULT_CLERK_WARD_STAFF: StaffMember = {
+  id: 'clerk-1',
+  prefix: 'นาง',
+  firstName: 'กนกพร',
+  lastName: 'สืบสิงห์',
+  experienceYears: 10,
+  profession: 'NA',
+  skills: ['Clerk ward', 'งานธุรการหอผู้ป่วย'],
+  regCode: 'Clerk ward',
+  canDoRegistry: false,
+  canDoEMS: false,
+  canDo1669: false,
+  excludeFromERService: false,
+  fixedSchedulePolicy: 'clerk_ward_weekday_morning',
+  active: true,
+};
+
+// Buriram Hospital ER nursing workforce (61 RN [incl. 29 Novice] + 6 Paramedic + 10 AEMT + 13 NA + 1 Clerk ward = 91 total)
 function buildBuriramStaff(): StaffMember[] {
   const rnSeeds: Array<[string, string, string, number, string[], string?]> = [
     // 17 Experts (>= 10 years) — starting with authentic names from Manual p.79/82/83
@@ -223,6 +248,7 @@ function buildBuriramStaff(): StaffMember[] {
 
   const list: StaffMember[] = [];
   rnSeeds.forEach(([prefix, firstName, lastName, years, skills, regCode], idx) => {
+    const isAdminNurse = isDefaultUnitAdminStaff({ firstName, lastName });
     list.push({
       id: `rn-${idx + 1}`,
       prefix,
@@ -236,6 +262,10 @@ function buildBuriramStaff(): StaffMember[] {
       canDoRegistry: false,
       canDoEMS: false,
       canDo1669: false,
+      excludeFromERService: isAdminNurse,
+      ...(isAdminNurse
+        ? { fixedSchedulePolicy: 'admin_weekday_morning_editable' as const }
+        : {}),
       active: true,
     });
   });
@@ -291,6 +321,9 @@ function buildBuriramStaff(): StaffMember[] {
     });
   });
 
+  // Clerk ward: หยุดตรงตามวันหยุดราชการและเสาร์-อาทิตย์ ขึ้นเฉพาะเวรเช้าวันปกติ ไม่ต่อเวรใดๆ ทุกเดือน
+  list.push({ ...DEFAULT_CLERK_WARD_STAFF });
+
   return list;
 }
 
@@ -321,6 +354,7 @@ function buildPartialMonthSchedule(
 
   if (fillUpToDay < days) {
     for (const s of staff) {
+      if (isFixedClerkWardStaff(s) || isEditableWeekdayMorningStaff(s)) continue;
       for (let d = fillUpToDay + 1; d <= days; d++) {
         if (filled[s.id]?.[d] && filled[s.id][d].code !== 'ล' && filled[s.id][d].code !== 'ป') {
           delete filled[s.id][d];
@@ -339,7 +373,7 @@ function buildPartialMonthSchedule(
     filled['rn-5'][6] = { code: 'ชบ' };
   }
 
-  return filled;
+  return applyFixedStaffSchedulesToMonth(staff, filled, yearBE, monthIndex).schedule;
 }
 
 export function createInitialWorkspaces(): UnitWorkspace[] {

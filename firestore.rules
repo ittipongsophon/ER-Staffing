@@ -240,12 +240,18 @@ service cloud.firestore {
       return data.keys().hasAll([
         'key', 'yearBE', 'monthIndex', 'schedule', 'savedAt', 'checklistDone', 'updatedByUid', 'createdAtTs', 'updatedAtTs'
       ]) && data.keys().hasOnly([
-        'key', 'yearBE', 'monthIndex', 'schedule', 'savedAt', 'checklistDone', 'approval', 'updatedByUid', 'createdAtTs', 'updatedAtTs'
+        'key', 'yearBE', 'monthIndex', 'schedule', 'plannedSchedule', 'plannedLockedAt',
+        'plannedLockedBy', 'substitutions', 'savedAt', 'checklistDone', 'approval',
+        'updatedByUid', 'createdAtTs', 'updatedAtTs'
       ]) &&
       isValidMonthKey(data.key) &&
       data.yearBE is int && data.yearBE >= 2500 && data.yearBE <= 2700 &&
       data.monthIndex is int && data.monthIndex >= 0 && data.monthIndex <= 11 &&
       data.schedule is map &&
+      (!('plannedSchedule' in data) || data.plannedSchedule is map) &&
+      (!('plannedLockedAt' in data) || (data.plannedLockedAt is string && data.plannedLockedAt.size() <= 64)) &&
+      (!('plannedLockedBy' in data) || (data.plannedLockedBy is string && data.plannedLockedBy.size() <= 120)) &&
+      (!('substitutions' in data) || (data.substitutions is list && data.substitutions.size() <= 200 && (data.substitutions.size() == 0 || data.substitutions[0] is map))) &&
       data.savedAt is string && data.savedAt.size() >= 1 && data.savedAt.size() <= 64 &&
       data.checklistDone is map &&
       (!('approval' in data) || data.approval is map) &&
@@ -530,13 +536,15 @@ service cloud.firestore {
             isAdmin() ||
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'schedule', 'savedAt', 'checklistDone', 'updatedByUid', 'updatedAtTs'
+                'schedule', 'plannedSchedule', 'plannedLockedAt', 'plannedLockedBy',
+                'substitutions', 'savedAt', 'checklistDone', 'updatedByUid', 'updatedAtTs'
               ]) &&
               isSchedulerOrAdmin()
             ) ||
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'approval', 'updatedByUid', 'updatedAtTs'
+                'approval', 'plannedSchedule', 'plannedLockedAt', 'plannedLockedBy',
+                'substitutions', 'updatedByUid', 'updatedAtTs'
               ]) &&
               isApproverOrAdmin()
             )

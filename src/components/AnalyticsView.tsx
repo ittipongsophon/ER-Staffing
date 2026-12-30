@@ -27,6 +27,7 @@ import {
   getBennerFromYears,
   getDaysInMonth,
   getShiftsInCode,
+  isServiceStaff,
   THAI_MONTHS,
 } from '../utils/optimizer';
 
@@ -54,7 +55,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   onAutoReplaceEvent,
 }) => {
   const daysInMonth = getDaysInMonth(activeMonth.yearBE, activeMonth.monthIndex);
-  const activeStaff = useMemo(() => staff.filter((s) => s.active), [staff]);
+  const activeStaff = useMemo(() => staff.filter((s) => isServiceStaff(s)), [staff]);
   const [expandedRole, setExpandedRole] = useState<Profession | null>(null);
   const [pdfReportOpen, setPdfReportOpen] = useState(false);
 

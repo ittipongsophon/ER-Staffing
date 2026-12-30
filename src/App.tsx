@@ -6,7 +6,7 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, onIdTokenChanged, signOut, type User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { LogOut, MessageSquare, ShieldCheck, UserCheck } from 'lucide-react';
+import { FileImage, LogOut, MessageSquare, ShieldCheck, UserCheck } from 'lucide-react';
 import type {
   ActiveTab,
   AuthUser,
@@ -20,16 +20,20 @@ import type {
   PSSUQSubmission,
   SecondaryDuty,
   ShiftCell,
+  ShiftCode,
   ShiftCriteria,
   ShiftRequest,
+  ShiftSubstitutionEntry,
   ShiftSwapRequest,
   StaffMember,
   ThemeMode,
   UnitWorkspace,
   UnplannedEvent,
 } from './types/staffing';
+import { cloneMonthSchedule } from './utils/reimbursementExport';
 import {
   createInitialWorkspaces,
+  DEFAULT_CLERK_WARD_STAFF,
   DEFAULT_CRITERIA,
   EXTRA_NOVICE_RNS,
   INITIAL_LINE_NOTIFY_STATE,
@@ -40,6 +44,7 @@ import {
 } from './data/buriramData';
 import {
   analyzeRosterOA,
+  applyFixedStaffSchedulesToMonth,
   autoFillRemainingShifts,
   canPerform1669,
   canPerformEMS,
@@ -50,7 +55,12 @@ import {
   getDaysInMonth,
   getRequestMonthSegments,
   getShiftsInCode,
+  isDefaultClerkWardStaff,
+  isDefaultUnitAdminStaff,
+  isFixedClerkWardStaff,
   isLeaveCode,
+  isOfficialPublicOrWeekendHoliday,
+  isServiceStaff,
   parseMonthKey,
   THAI_MONTHS,
   THAI_MONTHS_SHORT,
@@ -83,6 +93,7 @@ import {
   writeAuditLog,
 } from './firebase';
 import { AuthGate } from './components/AuthGate';
+import { BrandMarkImage, LogoShowcaseModal } from './components/BrandLogo';
 
 const RosterView = lazy(() =>
   import('./components/RosterView').then((m) => ({ default: m.RosterView }))
@@ -127,6 +138,119 @@ function formatThaiTimeNow(): string {
   return `${hh}:${mm} น.`;
 }
 
+function normalizeUnitStaffAndMonths(unit: UnitWorkspace): {
+  unit: UnitWorkspace;
+  changed: boolean;
+} {
+  let nextStaff = Array.isArray(unit.staff) ? [...unit.staff] : [];
+  let unitChanged = false;
+
+  if (unit.id === 'buriram-er') {
+    const existingIds = new Set(nextStaff.map((s) => s.id));
+    const missingNovices = EXTRA_NOVICE_RNS.filter((n) => !existingIds.has(n.id));
+    if (missingNovices.length > 0) {
+      unitChanged = true;
+      let lastRnIndex = -1;
+      nextStaff.forEach((s, idx) => {
+        if (s.profession === 'RN') lastRnIndex = idx;
+      });
+      if (lastRnIndex >= 0) {
+        nextStaff.splice(lastRnIndex + 1, 0, ...missingNovices);
+      } else {
+        nextStaff.push(...missingNovices);
+      }
+    }
+
+    const hasClerkWard = nextStaff.some((s) => isDefaultClerkWardStaff(s));
+    if (!hasClerkWard) {
+      unitChanged = true;
+      nextStaff.push({ ...DEFAULT_CLERK_WARD_STAFF });
+    }
+  }
+
+  nextStaff = nextStaff.map((s) => {
+    const hasReg = typeof s.canDoRegistry === 'boolean';
+    const hasEms = typeof s.canDoEMS === 'boolean';
+    const has1669 = typeof s.canDo1669 === 'boolean';
+    const hasExclude = typeof s.excludeFromERService === 'boolean';
+    const isDefaultClerk = isDefaultClerkWardStaff(s);
+    const isDefaultAdmin = !isDefaultClerk && isDefaultUnitAdminStaff(s);
+    const needsClerkPolicy =
+      isDefaultClerk && s.fixedSchedulePolicy !== 'clerk_ward_weekday_morning';
+    const needsAdminPolicy =
+      isDefaultAdmin && s.fixedSchedulePolicy !== 'admin_weekday_morning_editable';
+    if (hasReg && hasEms && has1669 && hasExclude && !needsClerkPolicy && !needsAdminPolicy) {
+      return s;
+    }
+
+    unitChanged = true;
+    const inferredReg = hasReg
+      ? s.canDoRegistry
+      : s.profession === 'NA' ||
+        (s.skills?.some((sk) => /registry|\brg\b/i.test(sk)) ?? false);
+    const inferredEms = hasEms
+      ? s.canDoEMS
+      : s.profession === 'Paramedic' ||
+        s.profession === 'AEMT' ||
+        (s.skills?.some((sk) => /\bems\b/i.test(sk)) ?? false);
+    const inferred1669 = has1669
+      ? s.canDo1669
+      : s.profession === 'Paramedic' ||
+        s.profession === 'AEMT' ||
+        (s.skills?.some((sk) => /1669/.test(sk)) ?? false);
+    const inferredExclude = hasExclude
+      ? s.excludeFromERService
+      : isDefaultUnitAdminStaff(s);
+
+    return {
+      ...s,
+      canDoRegistry: isDefaultClerk ? false : inferredReg,
+      canDoEMS: isDefaultClerk ? false : inferredEms,
+      canDo1669: isDefaultClerk ? false : inferred1669,
+      excludeFromERService: inferredExclude,
+      ...(isDefaultClerk
+        ? {
+            fixedSchedulePolicy: 'clerk_ward_weekday_morning' as const,
+            regCode: s.regCode || 'Clerk ward',
+          }
+        : isDefaultAdmin
+        ? {
+            fixedSchedulePolicy: 'admin_weekday_morning_editable' as const,
+          }
+        : {}),
+    };
+  });
+
+  const nextMonths: Record<string, MonthRecord> = { ...(unit.months || {}) };
+  let monthsChanged = false;
+  for (const [mKey, mRec] of Object.entries(nextMonths)) {
+    if (!mRec) continue;
+    const applied = applyFixedStaffSchedulesToMonth(
+      nextStaff,
+      mRec.schedule || {},
+      mRec.yearBE,
+      mRec.monthIndex
+    );
+    if (applied.changed) {
+      monthsChanged = true;
+      nextMonths[mKey] = {
+        ...mRec,
+        schedule: applied.schedule,
+      };
+    }
+  }
+
+  if (!unitChanged && !monthsChanged) return { unit, changed: false };
+  return {
+    unit: {
+      ...unit,
+      staff: nextStaff,
+      months: nextMonths,
+    },
+    changed: true,
+  };
+}
+
 function loadInitialState(): PersistedPayload {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -135,62 +259,9 @@ function loadInitialState(): PersistedPayload {
       if (Array.isArray(parsed.units) && parsed.units.length > 0) {
         let didMigrate = false;
         const migratedUnits = parsed.units.map((unit) => {
-          let nextStaff = [...unit.staff];
-          let unitChanged = false;
-
-          if (unit.id === 'buriram-er') {
-            const existingIds = new Set(nextStaff.map((s) => s.id));
-            const missingNovices = EXTRA_NOVICE_RNS.filter((n) => !existingIds.has(n.id));
-            if (missingNovices.length > 0) {
-              unitChanged = true;
-              let lastRnIndex = -1;
-              nextStaff.forEach((s, idx) => {
-                if (s.profession === 'RN') lastRnIndex = idx;
-              });
-              if (lastRnIndex >= 0) {
-                nextStaff.splice(lastRnIndex + 1, 0, ...missingNovices);
-              } else {
-                nextStaff.push(...missingNovices);
-              }
-            }
-          }
-
-          nextStaff = nextStaff.map((s) => {
-            const hasReg = typeof s.canDoRegistry === 'boolean';
-            const hasEms = typeof s.canDoEMS === 'boolean';
-            const has1669 = typeof s.canDo1669 === 'boolean';
-            if (hasReg && hasEms && has1669) return s;
-
-            unitChanged = true;
-            const inferredReg = hasReg
-              ? s.canDoRegistry
-              : s.profession === 'NA' ||
-                (s.skills?.some((sk) => /registry|\brg\b/i.test(sk)) ?? false);
-            const inferredEms = hasEms
-              ? s.canDoEMS
-              : s.profession === 'Paramedic' ||
-                s.profession === 'AEMT' ||
-                (s.skills?.some((sk) => /\bems\b/i.test(sk)) ?? false);
-            const inferred1669 = has1669
-              ? s.canDo1669
-              : s.profession === 'Paramedic' ||
-                s.profession === 'AEMT' ||
-                (s.skills?.some((sk) => /1669/.test(sk)) ?? false);
-
-            return {
-              ...s,
-              canDoRegistry: inferredReg,
-              canDoEMS: inferredEms,
-              canDo1669: inferred1669,
-            };
-          });
-
-          if (!unitChanged) return unit;
-          didMigrate = true;
-          return {
-            ...unit,
-            staff: nextStaff,
-          };
+          const res = normalizeUnitStaffAndMonths(unit);
+          if (res.changed) didMigrate = true;
+          return res.unit;
         });
 
         const ensuredLineState = parsed.lineNotifyState || INITIAL_LINE_NOTIFY_STATE;
@@ -272,6 +343,7 @@ export default function App() {
 
   // Profile / Staff Linkage Modal State
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showLogoModal, setShowLogoModal] = useState(false);
   const [profileDisplayName, setProfileDisplayName] = useState('');
   const [profileStaffId, setProfileStaffId] = useState('');
   const [profileBusy, setProfileBusy] = useState(false);
@@ -456,12 +528,16 @@ export default function App() {
         const remoteUnits = await loadWorkspacesFromFirestore();
         if (cancelled) return;
         if (remoteUnits.length > 0) {
-          const safeRemoteUnits = remoteUnits.map((u) => ({
-            ...u,
-            staff: Array.isArray(u.staff) ? u.staff : [],
-            criteria: u.criteria && u.criteria.rn ? { ...DEFAULT_CRITERIA, ...u.criteria } : DEFAULT_CRITERIA,
-            months: u.months && typeof u.months === 'object' ? u.months : {},
-          }));
+          const safeRemoteUnits = remoteUnits.map((u) => {
+            const baseUnit: UnitWorkspace = {
+              ...u,
+              staff: Array.isArray(u.staff) ? u.staff : [],
+              criteria:
+                u.criteria && u.criteria.rn ? { ...DEFAULT_CRITERIA, ...u.criteria } : DEFAULT_CRITERIA,
+              months: u.months && typeof u.months === 'object' ? u.months : {},
+            };
+            return normalizeUnitStaffAndMonths(baseUnit).unit;
+          });
           setUnits(safeRemoteUnits);
           setActiveUnitId((cur) =>
             safeRemoteUnits.some((u) => u.id === cur) ? cur : safeRemoteUnits[0].id
@@ -521,7 +597,7 @@ export default function App() {
       key: activeMonthKey,
       yearBE,
       monthIndex,
-      schedule: {},
+      schedule: applyFixedStaffSchedulesToMonth(activeUnit.staff, {}, yearBE, monthIndex).schedule,
       savedAt: 'ยังไม่บันทึก',
       checklistDone: {},
     };
@@ -587,7 +663,7 @@ export default function App() {
   };
 
   const buildDayShiftSummaryLine = (schedule: MonthSchedule, day: number) => {
-    const active = activeUnit.staff.filter((s) => s.active);
+    const active = activeUnit.staff.filter((s) => isServiceStaff(s));
     const countShiftRN = (sh: 'ด' | 'ช' | 'บ') =>
       active.filter(
         (s) =>
@@ -741,16 +817,59 @@ export default function App() {
     }
   };
 
+  const sanitizeCellForMember = (
+    member: StaffMember | undefined,
+    cell: ShiftCell | null,
+    yearBE: number,
+    monthIndex: number,
+    day: number
+  ): ShiftCell | null => {
+    if (!cell || !cell.code || !member || !isFixedClerkWardStaff(member)) {
+      return cell;
+    }
+    const { isHoliday, holidayName } = isOfficialPublicOrWeekendHoliday(yearBE, monthIndex, day);
+    if (isHoliday) {
+      if (isLeaveCode(cell.code)) {
+        return { code: cell.code, duty: '', ...(cell.note ? { note: cell.note } : {}), isOT: false };
+      }
+      return {
+        code: 'OFF',
+        duty: '',
+        note: holidayName
+          ? `วันหยุดราชการ (${holidayName}) · Clerk ward`
+          : 'วันหยุดสุดสัปดาห์ · Clerk ward',
+        isOT: false,
+      };
+    }
+    const allowedCode: ShiftCode =
+      cell.code === 'ช' || cell.code === 'OFF' || isLeaveCode(cell.code) ? cell.code : 'ช';
+    return {
+      code: allowedCode,
+      duty: '',
+      ...(cell.note ? { note: cell.note } : {}),
+      isOT: false,
+    };
+  };
+
   const handleUpdateCell = (staffId: string, day: number, cell: ShiftCell | null) => {
+    const member = activeUnit.staff.find((s) => s.id === staffId);
+    const sanitizedCell = sanitizeCellForMember(
+      member,
+      cell,
+      activeMonth.yearBE,
+      activeMonth.monthIndex,
+      day
+    );
+
     const prevCell = activeMonth.schedule[staffId]?.[day];
     const nextSchedule: MonthSchedule = {
       ...activeMonth.schedule,
       [staffId]: { ...(activeMonth.schedule[staffId] || {}) },
     };
-    if (!cell || !cell.code) {
+    if (!sanitizedCell || !sanitizedCell.code) {
       delete nextSchedule[staffId][day];
     } else {
-      nextSchedule[staffId][day] = cell;
+      nextSchedule[staffId][day] = sanitizedCell;
     }
     commitScheduleUpdate(nextSchedule, true);
 
@@ -784,6 +903,43 @@ export default function App() {
           day
         );
       }
+    }
+  };
+
+  const handleBatchUpdateCells = (
+    updates: Array<{ staffId: string; day: number; cell: ShiftCell | null }>,
+    toastMessage?: string
+  ) => {
+    if (updates.length === 0) return;
+    const nextSchedule = cloneMonthSchedule(activeMonth.schedule);
+    for (const upd of updates) {
+      const member = activeUnit.staff.find((s) => s.id === upd.staffId);
+      const safeCell = sanitizeCellForMember(
+        member,
+        upd.cell,
+        activeMonth.yearBE,
+        activeMonth.monthIndex,
+        upd.day
+      );
+      if (!nextSchedule[upd.staffId]) nextSchedule[upd.staffId] = {};
+      if (!safeCell || !safeCell.code) {
+        delete nextSchedule[upd.staffId][upd.day];
+      } else {
+        nextSchedule[upd.staffId][upd.day] = safeCell;
+      }
+    }
+    const nowText = formatThaiTimeNow();
+    commitScheduleUpdate(nextSchedule, true, true);
+    if (authUser && canEditRosterSchedule(authUser.role)) {
+      const nextMonth: MonthRecord = {
+        ...activeMonth,
+        schedule: nextSchedule,
+        savedAt: nowText,
+      };
+      void syncWorkspaceMonthToFirestore(activeUnit.id, nextMonth, 'schedule').catch(() => {});
+    }
+    if (toastMessage) {
+      showToast(toastMessage);
     }
   };
 
@@ -866,6 +1022,12 @@ export default function App() {
     setUndoStack([]);
     setRedoStack([]);
     if (!activeUnit.months[key]) {
+      const seededSchedule = applyFixedStaffSchedulesToMonth(
+        activeUnit.staff,
+        {},
+        yearBE,
+        monthIndex
+      ).schedule;
       const updatedUnits = units.map((u) => {
         if (u.id !== activeUnit.id) return u;
         return {
@@ -876,7 +1038,7 @@ export default function App() {
               key,
               yearBE,
               monthIndex,
-              schedule: {},
+              schedule: seededSchedule,
               savedAt: 'ยังไม่บันทึก',
               checklistDone: {},
             },
@@ -900,6 +1062,7 @@ export default function App() {
 
   const handleCreateUnit = (name: string, cloneFromCurrent: boolean) => {
     const newId = `unit-${Date.now()}`;
+    const slicedStaff = activeUnit.staff.slice(0, 15).map((s, idx) => ({ ...s, id: `${newId}-s-${idx + 1}` }));
     const newUnit: UnitWorkspace = cloneFromCurrent
       ? {
           ...JSON.parse(JSON.stringify(activeUnit)),
@@ -909,14 +1072,19 @@ export default function App() {
       : {
           id: newId,
           name,
-          staff: activeUnit.staff.slice(0, 15).map((s, idx) => ({ ...s, id: `${newId}-s-${idx + 1}` })),
+          staff: slicedStaff,
           criteria: JSON.parse(JSON.stringify(DEFAULT_CRITERIA)),
           months: {
             [activeMonthKey]: {
               key: activeMonthKey,
               yearBE: activeMonth.yearBE,
               monthIndex: activeMonth.monthIndex,
-              schedule: {},
+              schedule: applyFixedStaffSchedulesToMonth(
+                slicedStaff,
+                {},
+                activeMonth.yearBE,
+                activeMonth.monthIndex
+              ).schedule,
               savedAt: formatThaiTimeNow(),
               checklistDone: {},
             },
@@ -986,7 +1154,20 @@ export default function App() {
   };
 
   const handleUpdateStaff = (nextStaff: StaffMember[]) => {
-    const updatedUnit = { ...activeUnit, staff: nextStaff };
+    const nextMonths: Record<string, MonthRecord> = { ...activeUnit.months };
+    for (const [mKey, mRec] of Object.entries(nextMonths)) {
+      if (!mRec) continue;
+      const applied = applyFixedStaffSchedulesToMonth(
+        nextStaff,
+        mRec.schedule,
+        mRec.yearBE,
+        mRec.monthIndex
+      );
+      if (applied.changed) {
+        nextMonths[mKey] = { ...mRec, schedule: applied.schedule };
+      }
+    }
+    const updatedUnit = { ...activeUnit, staff: nextStaff, months: nextMonths };
     const nextUnits = units.map((u) => (u.id === activeUnit.id ? updatedUnit : u));
     setUnits(nextUnits);
     setHasUnsavedChanges(true);
@@ -1167,7 +1348,7 @@ export default function App() {
     const orig = activeUnit.staff.find((s) => s.id === ev.staffId);
     const candidates = activeUnit.staff
       .filter((s) => {
-        if (!s.active || s.id === ev.staffId) return false;
+        if (!isServiceStaff(s) || s.id === ev.staffId) return false;
         if (orig && s.profession !== orig.profession) return false;
         if (activeMonth.schedule[s.id]?.[ev.day]?.code) return false;
         return true;
@@ -1286,9 +1467,15 @@ export default function App() {
         }
 
         nextSchedule[req.staffId] = row;
+        const enforced = applyFixedStaffSchedulesToMonth(
+          unit.staff,
+          nextSchedule,
+          yearBE,
+          monthIndex
+        );
         nextMonths[seg.monthKey] = {
           ...baseMonth,
-          schedule: nextSchedule,
+          schedule: enforced.schedule,
           savedAt: nowText,
         };
       }
@@ -1525,6 +1712,12 @@ export default function App() {
 
     nextSchedule[swap.requesterStaffId] = reqRow;
     nextSchedule[swap.targetStaffId] = tgtRow;
+    const enforced = applyFixedStaffSchedulesToMonth(
+      unit.staff,
+      nextSchedule,
+      yearBE,
+      monthIndex
+    );
 
     return {
       ...unit,
@@ -1532,7 +1725,7 @@ export default function App() {
         ...unit.months,
         [swap.monthKey]: {
           ...baseMonth,
-          schedule: nextSchedule,
+          schedule: enforced.schedule,
           savedAt: formatThaiTimeNow(),
         },
       },
@@ -1718,7 +1911,8 @@ export default function App() {
   const handleToggleMonthApproval = () => {
     if (!authUser || !canApproveMonthlyRoster(authUser.role)) return;
     const currentlyApproved = activeMonth.approval?.status === 'approved';
-    const nowText = formatThaiTimeNow();
+    const now = new Date();
+    const nowText = `${now.getDate()} ${THAI_MONTHS_SHORT[now.getMonth()]} ${now.getFullYear() + 543} · ${formatThaiTimeNow()}`;
     const nextApproval = currentlyApproved
       ? { status: 'draft' as const }
       : {
@@ -1728,9 +1922,17 @@ export default function App() {
           approvedAt: nowText,
         };
 
+    const shouldAutoLockBaseline = !currentlyApproved && !activeMonth.plannedSchedule;
     const nextMonth: MonthRecord = {
       ...activeMonth,
       approval: nextApproval,
+      ...(shouldAutoLockBaseline
+        ? {
+            plannedSchedule: cloneMonthSchedule(activeMonth.schedule),
+            plannedLockedAt: nowText,
+            plannedLockedBy: authUser.displayName,
+          }
+        : {}),
     };
 
     const nextUnits = units.map((u) => {
@@ -1749,13 +1951,79 @@ export default function App() {
     void syncWorkspaceMonthToFirestore(activeUnit.id, nextMonth, 'approval').catch(() => {});
     logServerAudit(
       currentlyApproved ? 'ยกเลิกการรับรองตารางเวรประจำเดือน' : 'อนุมัติรับรองตารางเวรประจำเดือน',
-      `${activeUnit.name} · ${activeMonth.key}`
+      `${activeUnit.name} · ${activeMonth.key}${shouldAutoLockBaseline ? ' (ล็อกฉบับก่อนขึ้นจริงอัตโนมัติ)' : ''}`
     );
     showToast(
       currentlyApproved
         ? `ยกเลิกสถานะรับรองตารางเวรเดือน ${THAI_MONTHS[activeMonth.monthIndex]} ${activeMonth.yearBE} แล้ว`
-        : `อนุมัติรับรองตารางเวรเดือน ${THAI_MONTHS[activeMonth.monthIndex]} ${activeMonth.yearBE} เรียบร้อยแล้ว`
+        : `อนุมัติรับรองตารางเวรเดือน ${THAI_MONTHS[activeMonth.monthIndex]} ${activeMonth.yearBE}${shouldAutoLockBaseline ? ' และล็อกฉบับก่อนขึ้นจริงเรียบร้อยแล้ว' : ' เรียบร้อยแล้ว'}`
     );
+  };
+
+  const handleLockPlannedSchedule = () => {
+    if (!authUser || (!canEditRosterSchedule(authUser.role) && !canApproveMonthlyRoster(authUser.role))) {
+      return;
+    }
+    const now = new Date();
+    const nowText = `${now.getDate()} ${THAI_MONTHS_SHORT[now.getMonth()]} ${now.getFullYear() + 543} · ${formatThaiTimeNow()}`;
+    const nextMonth: MonthRecord = {
+      ...activeMonth,
+      plannedSchedule: cloneMonthSchedule(activeMonth.schedule),
+      plannedLockedAt: nowText,
+      plannedLockedBy: authUser.displayName,
+    };
+
+    const nextUnits = units.map((u) => {
+      if (u.id !== activeUnit.id) return u;
+      return {
+        ...u,
+        months: {
+          ...u.months,
+          [activeMonth.key]: nextMonth,
+        },
+      };
+    });
+
+    setUnits(nextUnits);
+    persistAll(nextUnits);
+    void syncWorkspaceMonthToFirestore(activeUnit.id, nextMonth, 'baseline').catch(() => {});
+    logServerAudit(
+      'บันทึกฉบับก่อนขึ้นจริงทำเบิก',
+      `${activeUnit.name} · ${activeMonth.key}`
+    );
+    showToast(
+      `บันทึกตารางเวรฉบับจัดแล้วเสร็จก่อนขึ้นจริง เดือน ${THAI_MONTHS[activeMonth.monthIndex]} ${activeMonth.yearBE} เรียบร้อยแล้ว`
+    );
+  };
+
+  const handleSaveMonthSubstitutions = (entries: ShiftSubstitutionEntry[]) => {
+    if (!authUser || (!canEditRosterSchedule(authUser.role) && !canApproveMonthlyRoster(authUser.role))) {
+      return;
+    }
+    const nextMonth: MonthRecord = {
+      ...activeMonth,
+      substitutions: entries.slice(0, 200),
+    };
+
+    const nextUnits = units.map((u) => {
+      if (u.id !== activeUnit.id) return u;
+      return {
+        ...u,
+        months: {
+          ...u.months,
+          [activeMonth.key]: nextMonth,
+        },
+      };
+    });
+
+    setUnits(nextUnits);
+    persistAll(nextUnits);
+    void syncWorkspaceMonthToFirestore(activeUnit.id, nextMonth, 'baseline').catch(() => {});
+    logServerAudit(
+      'บันทึกรายงานขึ้นเวรแทนทำเบิก',
+      `${activeUnit.name} · ${activeMonth.key} (${entries.length} รายการ)`
+    );
+    showToast('บันทึกรายงานผู้ขึ้นเวรแทนและเหตุผลประกอบการทำเบิกเรียบร้อยแล้ว');
   };
 
   const handleAuthenticated = (user: AuthUser, token: string) => {
@@ -1810,9 +2078,13 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50 px-6 text-center text-slate-600 dark:bg-[#0B1120] dark:text-slate-300">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-teal-700 dark:border-slate-700 dark:border-t-teal-400" />
+        <BrandMarkImage
+          size={72}
+          className="rounded-xl shadow-sm"
+        />
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-slate-200 border-t-teal-700 dark:border-slate-700 dark:border-t-teal-400" />
         <div className="font-display text-sm font-bold text-slate-900 dark:text-white">
-          NurseAI-ER โรงพยาบาลบุรีรัมย์
+          ER STAFFING · โรงพยาบาลบุรีรัมย์
         </div>
         <div className="text-xs text-slate-500 dark:text-slate-400">
           กำลังเชื่อมต่อ Firebase Authentication...
@@ -1854,13 +2126,17 @@ export default function App() {
       {/* Clean 3-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs dark:border-slate-800 dark:bg-[#0F172A]/95">
         <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-6 px-4 sm:px-6">
-          {/* Zone 1: Single-line Brand Wordmark */}
+          {/* Zone 1: Single-line Brand Lockup */}
           <button
             type="button"
             onClick={() => setActiveTab(getDefaultTabForRole(authUser.role))}
-            className="shrink-0 whitespace-nowrap font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white"
+            className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white"
           >
-            NurseAI-ER
+            <BrandMarkImage
+              size={32}
+              className="rounded-lg shadow-xs"
+            />
+            <span>ER STAFFING</span>
           </button>
 
           {/* Zone 2: Role-Filtered Single-Line Navigation Links */}
@@ -1900,6 +2176,16 @@ export default function App() {
                 {authUser.displayName}
               </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setShowLogoModal(true)}
+              title="ดูและดาวน์โหลดโลโก้แพลตฟอร์ม NurseAI-ER"
+              aria-label="ดูและดาวน์โหลดโลโก้แพลตฟอร์ม"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-teal-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-teal-400"
+            >
+              <FileImage className="h-3.5 w-3.5" />
+            </button>
 
             <button
               type="button"
@@ -1972,6 +2258,7 @@ export default function App() {
               onImportUnitJSON={handleImportUnitJSON}
               onSelectMonth={handleSelectMonth}
               onUpdateCell={handleUpdateCell}
+              onBatchUpdateCells={handleBatchUpdateCells}
               onUpdateStaff={handleUpdateStaff}
               onUpdateCriteria={handleUpdateCriteria}
               onAutoFillRemaining={handleAutoFillRemaining}
@@ -1981,6 +2268,10 @@ export default function App() {
               onToggleMonthApproval={handleToggleMonthApproval}
               onToggleChecklist={handleToggleChecklist}
               onCycleTheme={handleCycleTheme}
+              shiftSwaps={shiftSwaps}
+              unplannedEvents={unplannedEvents}
+              onLockPlannedSchedule={handleLockPlannedSchedule}
+              onSaveSubstitutions={handleSaveMonthSubstitutions}
               statusBanner={statusBanner}
             />
           )}
@@ -2054,9 +2345,18 @@ export default function App() {
           <span>
             แผนกอุบัติเหตุและฉุกเฉิน โรงพยาบาลบุรีรัมย์ · เขตบริการสุขภาพที่ 9
           </span>
-          <span>
-            โครงการวิจัยการพัฒนาโปรแกรมการจัดอัตรากำลังบุคลากรทางการพยาบาลแบบเรียลไทม์โดยใช้ปัญญาประดิษฐ์
-          </span>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setShowLogoModal(true)}
+              className="font-medium text-teal-700 hover:underline dark:text-teal-400"
+            >
+              ดู / ดาวน์โหลดโลโก้ ER STAFFING
+            </button>
+            <span>
+              โครงการวิจัยการพัฒนาโปรแกรมการจัดอัตรากำลังบุคลากรทางการพยาบาลแบบเรียลไทม์โดยใช้ปัญญาประดิษฐ์
+            </span>
+          </div>
         </div>
       </footer>
 
@@ -2184,6 +2484,8 @@ export default function App() {
           )}
         </>
       )}
+
+      {showLogoModal && <LogoShowcaseModal onClose={() => setShowLogoModal(false)} />}
     </div>
   );
 }

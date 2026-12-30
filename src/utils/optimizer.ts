@@ -225,6 +225,20 @@ export function formatRequestDateRange(req: ShiftRequest): string {
 // วันหยุดราชการและวันหยุดนักขัตฤกษ์ไทย (พ.ศ. 2569–2571)
 export const THAI_PUBLIC_HOLIDAYS: Record<string, string> = {
   // พ.ศ. 2569 (2026)
+  '2569-01-01': 'วันขึ้นปีใหม่',
+  '2569-03-03': 'วันมาฆบูชา',
+  '2569-04-06': 'วันพระบาทสมเด็จพระพุทธยอดฟ้าฯ (วันจักรี)',
+  '2569-04-13': 'วันสงกรานต์',
+  '2569-04-14': 'วันสงกรานต์',
+  '2569-04-15': 'วันสงกรานต์',
+  '2569-05-04': 'วันฉัตรมงคล',
+  '2569-05-31': 'วันวิสาขบูชา',
+  '2569-06-01': 'วันชดเชยวันวิสาขบูชา',
+  '2569-06-03': 'วันเฉลิมพระชนมพรรษาสมเด็จพระนางเจ้าฯ พระบรมราชินี',
+  '2569-07-28': 'วันเฉลิมพระชนมพรรษาพระบาทสมเด็จพระเจ้าอยู่หัว',
+  '2569-07-29': 'วันอาสาฬหบูชา',
+  '2569-07-30': 'วันเข้าพรรษา',
+  '2569-08-12': 'วันแม่แห่งชาติ',
   '2569-10-13': 'วันนวมินทรมหาราช',
   '2569-10-23': 'วันปิยมหาราช',
   '2569-12-05': 'วันพ่อแห่งชาติ / วันชาติ',
@@ -265,6 +279,20 @@ export function getThaiPublicHolidayName(
 ): string | null {
   const key = `${yearBE}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
   return THAI_PUBLIC_HOLIDAYS[key] || null;
+}
+
+export function isOfficialPublicOrWeekendHoliday(
+  yearBE: number,
+  monthIndex: number,
+  day: number
+): { isHoliday: boolean; holidayName: string | null; weekend: boolean } {
+  const holidayName = getThaiPublicHolidayName(yearBE, monthIndex, day);
+  const weekend = isWeekend(yearBE, monthIndex, day);
+  return {
+    isHoliday: weekend || Boolean(holidayName),
+    holidayName,
+    weekend,
+  };
 }
 
 export function isDayScheduledInMonth(monthRecord: MonthRecord | undefined, day: number): boolean {
@@ -598,6 +626,207 @@ export function with1669Eligibility(member: StaffMember, canDo: boolean): StaffM
 }
 
 /**
+ * Unit management / administrative nurses who are permanently excluded from ER service staffing counts
+ * across every month: น.ส.ศศิธร จันทร์ศรี และ นางธิดารัตน์ เจียมรัมย์ (หรือ เขียมรัมย์).
+ */
+export function isDefaultUnitAdminStaff(
+  member: Pick<StaffMember, 'firstName' | 'lastName'>
+): boolean {
+  const first = (member.firstName || '').trim();
+  const last = (member.lastName || '').trim();
+  if (first === 'ศศิธร' && last === 'จันทร์ศรี') return true;
+  if (first === 'ธิดารัตน์' && (last === 'เจียมรัมย์' || last === 'เขียมรัมย์')) return true;
+  return false;
+}
+
+export function isExcludedFromERService(
+  member: Pick<StaffMember, 'firstName' | 'lastName' | 'excludeFromERService'>
+): boolean {
+  if (typeof member.excludeFromERService === 'boolean') {
+    return member.excludeFromERService;
+  }
+  return isDefaultUnitAdminStaff(member);
+}
+
+export function withERServiceExclusion(member: StaffMember, excluded: boolean): StaffMember {
+  return {
+    ...member,
+    excludeFromERService: excluded,
+  };
+}
+
+/**
+ * Clerk ward staff whose schedule is permanently fixed across all months:
+ * - OFF on weekends & Thai public holidays
+ * - Morning shift (ช) only on regular weekdays (Mon-Fri non-holiday)
+ * - Never assigned overtime, double shifts, evening/night shifts, or call-in shifts
+ * Example: นางกนกพร สืบสิงห์ (Clerk ward)
+ */
+export function isDefaultClerkWardStaff(
+  member: Pick<StaffMember, 'firstName' | 'lastName'>
+): boolean {
+  const first = (member.firstName || '').trim();
+  const last = (member.lastName || '').trim();
+  return first === 'กนกพร' && last === 'สืบสิงห์';
+}
+
+export function isFixedClerkWardStaff(
+  member: Pick<StaffMember, 'firstName' | 'lastName' | 'fixedSchedulePolicy'>
+): boolean {
+  if (member.fixedSchedulePolicy === 'clerk_ward_weekday_morning') {
+    return true;
+  }
+  return isDefaultClerkWardStaff(member);
+}
+
+/**
+ * Unit administrative nurses (e.g. น.ส.ศศิธร จันทร์ศรี, นางธิดารัตน์ เจียมรัมย์/เขียมรัมย์):
+ * - Default monthly schedule matches Clerk ward (OFF on weekends & Thai public holidays, ช on regular weekdays)
+ * - Manual adjustments (บ, ด, ชบ, OFF, leave, duties, OT, swaps) are preserved and never overwritten
+ * - Still excluded from ER clinical service headcounts (isServiceStaff === false)
+ */
+export function isEditableWeekdayMorningStaff(
+  member: Pick<StaffMember, 'firstName' | 'lastName' | 'fixedSchedulePolicy'>
+): boolean {
+  if (isFixedClerkWardStaff(member)) {
+    return false;
+  }
+  if (member.fixedSchedulePolicy === 'admin_weekday_morning_editable') {
+    return true;
+  }
+  return isDefaultUnitAdminStaff(member);
+}
+
+export function withClerkWardPolicy(member: StaffMember, enabled: boolean): StaffMember {
+  if (enabled) {
+    return {
+      ...member,
+      regCode: member.regCode || 'Clerk ward',
+      fixedSchedulePolicy: 'clerk_ward_weekday_morning',
+      canDoRegistry: false,
+      canDoEMS: false,
+      canDo1669: false,
+    };
+  }
+  const copy = { ...member };
+  delete copy.fixedSchedulePolicy;
+  return copy;
+}
+
+export function isServiceStaff(member: StaffMember): boolean {
+  return member.active && !isExcludedFromERService(member) && !isFixedClerkWardStaff(member);
+}
+
+export function applyFixedStaffSchedulesToMonth(
+  staff: StaffMember[],
+  schedule: MonthSchedule,
+  yearBE: number,
+  monthIndex: number
+): { schedule: MonthSchedule; changed: boolean } {
+  const fixedMembers = staff.filter((s) => s.active && isFixedClerkWardStaff(s));
+  const editableDefaultMembers = staff.filter(
+    (s) => s.active && isEditableWeekdayMorningStaff(s)
+  );
+  if (fixedMembers.length === 0 && editableDefaultMembers.length === 0) {
+    return { schedule, changed: false };
+  }
+
+  const daysInMonth = getDaysInMonth(yearBE, monthIndex);
+  let nextSchedule: MonthSchedule | null = null;
+
+  for (const member of fixedMembers) {
+    const existingRow = schedule[member.id] || {};
+    let nextRow: Record<number, ShiftCell> | null = null;
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const currentCell = existingRow[d];
+      const { isHoliday, holidayName } = isOfficialPublicOrWeekendHoliday(yearBE, monthIndex, d);
+
+      let desiredCell: ShiftCell;
+      if (isHoliday) {
+        desiredCell = {
+          code: 'OFF',
+          duty: '',
+          note: holidayName
+            ? `วันหยุดราชการ (${holidayName}) · Clerk ward`
+            : 'วันหยุดสุดสัปดาห์ · Clerk ward',
+        };
+      } else if (currentCell && isLeaveCode(currentCell.code)) {
+        desiredCell = {
+          code: currentCell.code,
+          duty: '',
+          ...(currentCell.note ? { note: currentCell.note } : {}),
+        };
+      } else {
+        desiredCell = {
+          code: 'ช',
+          duty: '',
+          note: 'Clerk ward (เวรเช้าวันปกติ)',
+        };
+      }
+
+      const matches =
+        currentCell &&
+        currentCell.code === desiredCell.code &&
+        (currentCell.duty || '') === (desiredCell.duty || '') &&
+        !currentCell.isOT &&
+        (!currentCell.otShifts || currentCell.otShifts.length === 0) &&
+        (currentCell.note || '') === (desiredCell.note || '');
+
+      if (!matches) {
+        if (!nextRow) nextRow = { ...existingRow };
+        nextRow[d] = desiredCell;
+      }
+    }
+
+    if (nextRow) {
+      if (!nextSchedule) nextSchedule = { ...schedule };
+      nextSchedule[member.id] = nextRow;
+    }
+  }
+
+  for (const member of editableDefaultMembers) {
+    const existingRow = schedule[member.id] || {};
+    let nextRow: Record<number, ShiftCell> | null = null;
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const currentCell = existingRow[d];
+      // Editable policy: preserve any existing manually set / adjusted cell
+      if (currentCell && currentCell.code) {
+        continue;
+      }
+
+      const { isHoliday, holidayName } = isOfficialPublicOrWeekendHoliday(yearBE, monthIndex, d);
+      const desiredCell: ShiftCell = isHoliday
+        ? {
+            code: 'OFF',
+            duty: '',
+            note: holidayName
+              ? `วันหยุดราชการ (${holidayName}) · บริหารหน่วยงาน`
+              : 'วันหยุดสุดสัปดาห์ · บริหารหน่วยงาน',
+          }
+        : {
+            code: 'ช',
+            duty: '',
+            note: 'บริหารหน่วยงาน (เวรเช้าวันปกติ)',
+          };
+
+      if (!nextRow) nextRow = { ...existingRow };
+      nextRow[d] = desiredCell;
+    }
+
+    if (nextRow) {
+      if (!nextSchedule) nextSchedule = { ...schedule };
+      nextSchedule[member.id] = nextRow;
+    }
+  }
+
+  return nextSchedule
+    ? { schedule: nextSchedule, changed: true }
+    : { schedule, changed: false };
+}
+
+/**
  * Checks cumulative senior-covers-junior tenure rule (Page 80: "อายุงานมากแทนอายุงานน้อยได้ แต่แทนกลับไม่ได้")
  * Returns the number of unmet tenure slots for a given shift & list of assigned RNs.
  */
@@ -631,6 +860,7 @@ export function analyzeRosterOA(
   criteria: ShiftCriteria
 ): OAReport {
   const activeStaff = staff.filter((s) => s.active);
+  const serviceStaffIds = new Set(staff.filter((s) => isServiceStaff(s)).map((s) => s.id));
   const cellViolations: Record<string, string[]> = {};
   const issues: OAIssue[] = [];
 
@@ -712,6 +942,26 @@ export function analyzeRosterOA(
           invalid1669ByStaff[member.id] = { member, days: [] };
         }
         invalid1669ByStaff[member.id].days.push(d);
+      }
+
+      if (isFixedClerkWardStaff(member)) {
+        const { isHoliday, holidayName } = isOfficialPublicOrWeekendHoliday(yearBE, monthIndex, d);
+        if (isHoliday && shifts.length > 0) {
+          hardRuleViolations++;
+          addViolation(
+            member.id,
+            d,
+            `Clerk ward: กำหนดให้หยุด (OFF) ตรงตาม${holidayName ? `วันหยุดราชการ (${holidayName})` : 'วันหยุดสุดสัปดาห์'}`
+          );
+        }
+        if (shifts.includes('ด') || shifts.includes('บ') || isDoubleShift(code) || cell?.isOT) {
+          hardRuleViolations++;
+          addViolation(
+            member.id,
+            d,
+            'Clerk ward: ขึ้นเฉพาะเวรเช้า (ช) ในวันปกติ และไม่ต่อเวรหรือเบิก OT ใดๆ'
+          );
+        }
       }
 
       if (shifts.length > 0) {
@@ -876,8 +1126,8 @@ export function analyzeRosterOA(
     });
   }
 
-  // Check daily tenure & minimum headcount shortfalls for RNs
-  const activeRNs = activeStaff.filter((s) => s.profession === 'RN');
+  // Check daily tenure & minimum headcount shortfalls for RNs (only counting active ER service staff)
+  const activeRNs = activeStaff.filter((s) => s.profession === 'RN' && serviceStaffIds.has(s.id));
   let shortfallDaysList: Array<{ day: number; shift: 'ด' | 'ช' | 'บ'; deficit: number }> = [];
 
   for (let d = 1; d <= daysInMonth; d++) {
@@ -909,17 +1159,20 @@ export function analyzeRosterOA(
     });
   }
 
-  // Compute averages & spreads across active RNs (those with >0 shifts or all active RNs)
-  const rnStats = staffStats.filter((s) => s.profession === 'RN');
+  // Compute averages & spreads across ER service staff (excluding non-service unit management)
+  const serviceStats = staffStats.filter((s) => serviceStaffIds.has(s.staffId));
+  const rnStats = serviceStats.filter((s) => s.profession === 'RN');
   const allAvg =
-    staffStats.length > 0
+    serviceStats.length > 0
       ? Number(
-          (staffStats.reduce((sum, s) => sum + s.totalShifts, 0) / staffStats.length).toFixed(1)
+          (serviceStats.reduce((sum, s) => sum + s.totalShifts, 0) / serviceStats.length).toFixed(1)
         )
       : 0;
 
   staffStats.forEach((s) => {
-    s.diffFromAvg = Number((s.totalShifts - allAvg).toFixed(1));
+    s.diffFromAvg = serviceStaffIds.has(s.staffId)
+      ? Number((s.totalShifts - allAvg).toFixed(1))
+      : 0;
   });
 
   const calcSpread = (values: number[]) =>
@@ -1018,13 +1271,14 @@ export function autoFillRemainingShifts(
   for (const s of staff) {
     next[s.id] = {};
     const existingRow = currentSchedule[s.id] || {};
+    const countsForServiceEditorLock = isServiceStaff(s);
     for (let d = 1; d <= daysInMonth; d++) {
       if (existingRow[d]) {
         next[s.id][d] = { ...existingRow[d] };
         const note = existingRow[d].note || '';
         const isPureRequestNote =
           note.startsWith('คำขอเวรล่วงหน้า:') || note.startsWith('ตามคำขอเวรล่วงหน้า');
-        if (!isPureRequestNote && existingRow[d].code) {
+        if (countsForServiceEditorLock && !isPureRequestNote && existingRow[d].code) {
           for (const sh of getShiftsInCode(existingRow[d].code)) {
             editorArrangedShifts.add(`${d}-${sh}`);
           }
@@ -1033,7 +1287,7 @@ export function autoFillRemainingShifts(
     }
   }
 
-  const activeStaff = staff.filter((s) => s.active);
+  const activeStaff = staff.filter((s) => isServiceStaff(s));
 
   // Build lookup sets from approved advance shift requests (supports cross-month requests)
   const currentMonthKey = formatMonthKey(yearBE, monthIndex);
@@ -1457,7 +1711,13 @@ export function autoFillRemainingShifts(
     }
   }
 
-  return { schedule: next, assignedCount, fixedConflicts, skippedEditorShiftsCount };
+  const fixedApplied = applyFixedStaffSchedulesToMonth(staff, next, yearBE, monthIndex);
+  return {
+    schedule: fixedApplied.schedule,
+    assignedCount,
+    fixedConflicts,
+    skippedEditorShiftsCount,
+  };
 }
 
 /**
@@ -1641,7 +1901,7 @@ export function checkRosterMinimumSafety(
   criteria: ShiftCriteria,
   changedDays?: number[]
 ): ShiftSafetyDeficit[] {
-  const activeStaff = staff.filter((s) => s.active);
+  const activeStaff = staff.filter((s) => isServiceStaff(s));
   const changedSet = new Set(changedDays || []);
   const shiftDefs: Array<{ code: 'ช' | 'บ' | 'ด'; name: string }> = [
     { code: 'ช', name: 'เวรเช้า' },

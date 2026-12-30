@@ -4,15 +4,20 @@ import {
   ArrowRightLeft,
   Calendar,
   CalendarDays,
+  CalendarPlus,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
+  ExternalLink,
   FileCheck2,
+  List,
   Search,
   Send,
   ShieldAlert,
+  Smartphone,
   Trash2,
   UserCheck,
   Users,
@@ -20,6 +25,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import { StaffCalendarModal } from './StaffCalendarModal';
+import {
+  buildGoogleCalendarDayUrl,
+  buildStaffDayIcs,
+  buildStaffMonthIcs,
+  downloadIcsFile,
+} from '../utils/icsExport';
 import type {
   AuthUser,
   MonthRecord,
@@ -57,6 +68,7 @@ import {
   getShiftsInCode,
   getThaiPublicHolidayName,
   getWeekdayIndex,
+  isFixedClerkWardStaff,
   isLeaveCode,
   isWeekend,
   parseMonthKey,
@@ -132,6 +144,16 @@ const QUICK_REASONS = [
   'อบรม / ประชุมวิชาการ',
   'ขอพักหลังลงเวรดึกต่อเนื่อง',
   'สลับเตรียมความพร้อมรับเวรวันหยุด',
+];
+
+const THAI_WEEKDAYS_FULL = [
+  'อาทิตย์',
+  'จันทร์',
+  'อังคาร',
+  'พุธ',
+  'พฤหัสบดี',
+  'ศุกร์',
+  'เสาร์',
 ];
 
 function getShiftChipStyle(code?: ShiftCode): string {
@@ -260,6 +282,13 @@ export const UserPortalView: React.FC<UserPortalViewProps> = ({
   const [selectedDay, setSelectedDay] = useState<number>(22);
   const [teamShiftTab, setTeamShiftTab] = useState<'ช' | 'บ' | 'ด'>('ช');
   const [isCalendarWindowOpen, setIsCalendarWindowOpen] = useState(false);
+
+  // Mobile Calendar & .ics Export Controls
+  const [inlineCalendarView, setInlineCalendarView] = useState<'grid' | 'agenda'>('grid');
+  const [showInlineExportBar, setShowInlineExportBar] = useState(false);
+  const [inlineIncludeOff, setInlineIncludeOff] = useState(true);
+  const [inlineReminderMin, setInlineReminderMin] = useState<number>(60);
+  const [inlineExportMessage, setInlineExportMessage] = useState<string | null>(null);
 
   const requestFormRef = useRef<HTMLElement | null>(null);
   const swapSectionRef = useRef<HTMLElement | null>(null);
@@ -663,6 +692,49 @@ export const UserPortalView: React.FC<UserPortalViewProps> = ({
     setEndDay(day);
   };
 
+  const handleDownloadInlineMonthIcs = () => {
+    if (!selectedStaff) return;
+    const { content, eventCount, filename } = buildStaffMonthIcs({
+      unitName: activeUnit.name,
+      month: activeMonth,
+      staff: selectedStaff,
+      includeOffAndLeave: inlineIncludeOff,
+      reminderMinutes: inlineReminderMin,
+    });
+    if (eventCount === 0) {
+      setInlineExportMessage(
+        'ยังไม่มีเวรที่จัดไว้ในเดือนนี้ หรือลองเปิด "รวมวันหยุด (OFF) / วันลา"'
+      );
+      return;
+    }
+    downloadIcsFile(content, filename);
+    setInlineExportMessage(
+      `ดาวน์โหลดไฟล์ปฏิทิน ${eventCount} รายการ (${filename}) แล้ว — เปิดไฟล์เพื่อนำเข้า Apple Calendar หรือ Google Calendar บนมือถือ`
+    );
+  };
+
+  const handleDownloadInlineDayIcs = (day: number) => {
+    if (!selectedStaff) return;
+    const { content, eventCount, filename } = buildStaffDayIcs(
+      {
+        unitName: activeUnit.name,
+        month: activeMonth,
+        staff: selectedStaff,
+        includeOffAndLeave: true,
+        reminderMinutes: inlineReminderMin,
+      },
+      day
+    );
+    if (eventCount === 0) {
+      setInlineExportMessage(`วันที่ ${day} ยังไม่มีข้อมูลเวรหรือวันหยุดสำหรับส่งออก`);
+      return;
+    }
+    downloadIcsFile(content, filename);
+    setInlineExportMessage(
+      `ดาวน์โหลดเวรวันที่ ${day} ${THAI_MONTHS_SHORT[activeMonth.monthIndex]} (${filename}) เข้าปฏิทินแล้ว`
+    );
+  };
+
   const handleQuickRequestFromCalendar = (monthKey: string, day: number) => {
     setSelectedDay(day);
     setStartMonthKey(monthKey);
@@ -822,6 +894,29 @@ export const UserPortalView: React.FC<UserPortalViewProps> = ({
     const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
     return [...blanks, ...days];
   }, [firstWeekday, daysInMonth]);
+
+  const selectedDayCell = selectedStaff
+    ? activeMonth.schedule[selectedStaff.id]?.[safeSelectedDay]
+    : undefined;
+  const selectedDayWeekdayName =
+    THAI_WEEKDAYS_FULL[getWeekdayIndex(activeMonth.yearBE, activeMonth.monthIndex, safeSelectedDay)];
+  const selectedDayHolidayName = getThaiPublicHolidayName(
+    activeMonth.yearBE,
+    activeMonth.monthIndex,
+    safeSelectedDay
+  );
+  const selectedDayReqs = myRequestsByDay[safeSelectedDay] || [];
+  const selectedDayGoogleUrl = useMemo(() => {
+    if (!selectedStaff) return null;
+    return buildGoogleCalendarDayUrl(
+      {
+        unitName: activeUnit.name,
+        month: activeMonth,
+        staff: selectedStaff,
+      },
+      safeSelectedDay
+    );
+  }, [activeUnit.name, activeMonth, selectedStaff, safeSelectedDay]);
 
   const isNextMonthView = activeMonth.key > '2569-12';
 
@@ -1094,7 +1189,7 @@ export const UserPortalView: React.FC<UserPortalViewProps> = ({
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             {/* LEFT: Personal Monthly Calendar & Team Preview */}
             <div className="space-y-5 lg:col-span-7">
-              <section className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#0F172A]">
+              <section className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 dark:border-slate-800 dark:bg-[#0F172A]">
                 <div className="mb-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -1103,18 +1198,135 @@ export const UserPortalView: React.FC<UserPortalViewProps> = ({
                         {activeMonth.yearBE}
                       </h2>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        กดเลือกวันที่บนปฏิทินเพื่อดูเพื่อนร่วมเวรและกรอกคำขอเวรล่วงหน้าได้ทันที
+                        ดูเวรรายบุคคลบนมือถือหรือกดดาวน์โหลดเข้าปฏิทิน (iOS / Android / Google)
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setIsCalendarWindowOpen(true)}
-                      className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-800/70 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/60"
-                    >
-                      <CalendarDays className="h-3.5 w-3.5" />
-                      <span>ขยายหน้าต่างปฏิทิน</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Mobile-only Grid vs Agenda switcher */}
+                      <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 sm:hidden dark:bg-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setInlineCalendarView('grid')}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                            inlineCalendarView === 'grid'
+                              ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          <CalendarDays className="h-3 w-3" />
+                          <span>ปฏิทิน</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInlineCalendarView('agenda')}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                            inlineCalendarView === 'agenda'
+                              ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-white'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          <List className="h-3 w-3" />
+                          <span>รายการเวร</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowInlineExportBar((prev) => !prev);
+                          setInlineExportMessage(null);
+                        }}
+                        className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors ${
+                          showInlineExportBar
+                            ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                            : 'border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-200 dark:hover:bg-indigo-900/60'
+                        }`}
+                      >
+                        <Smartphone className="h-3.5 w-3.5" />
+                        <span>ดาวน์โหลดเข้าปฏิทิน</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsCalendarWindowOpen(true)}
+                        className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-800/70 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-900/60"
+                      >
+                        <CalendarDays className="h-3.5 w-3.5" />
+                        <span>ขยายหน้าต่างปฏิทิน</span>
+                      </button>
+                    </div>
                   </div>
+
+                  {/* Mobile / Desktop Calendar (.ics) Download Bar */}
+                  {showInlineExportBar && (
+                    <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/70 p-3 dark:border-indigo-800/60 dark:bg-indigo-950/30">
+                      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="space-y-0.5">
+                          <p className="flex items-center gap-1.5 text-xs font-semibold text-indigo-950 dark:text-indigo-100">
+                            <CalendarPlus className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                            <span>
+                              ส่งออกตารางเวรของ {formatStaffShortName(selectedStaff)} เข้าปฏิทินมือถือ (.ics)
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-indigo-800/85 dark:text-indigo-300/85">
+                            รองรับ Apple Calendar (iPhone/iPad), Google Calendar และ Samsung Calendar พร้อมแจ้งเตือนก่อนขึ้นเวร
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 dark:border-indigo-800 dark:bg-slate-900 dark:text-slate-200">
+                            <input
+                              type="checkbox"
+                              checked={inlineIncludeOff}
+                              onChange={(e) => setInlineIncludeOff(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded accent-indigo-600"
+                            />
+                            <span>รวมวันหยุด (OFF) / วันลา</span>
+                          </label>
+
+                          <select
+                            value={inlineReminderMin}
+                            onChange={(e) => setInlineReminderMin(Number(e.target.value))}
+                            aria-label="แจ้งเตือนก่อนขึ้นเวร"
+                            className="h-8 rounded-lg border border-indigo-200 bg-white px-2 text-[11px] font-medium text-slate-700 focus:border-indigo-500 focus:outline-none dark:border-indigo-800 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            <option value={60}>เตือนก่อน 60 นาที</option>
+                            <option value={30}>เตือนก่อน 30 นาที</option>
+                            <option value={120}>เตือนก่อน 2 ชม.</option>
+                            <option value={0}>ไม่ตั้งเตือน</option>
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={handleDownloadInlineMonthIcs}
+                            className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-indigo-700"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>
+                              ดาวน์โหลดทั้งเดือน ({THAI_MONTHS_SHORT[activeMonth.monthIndex]})
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {inlineExportMessage && (
+                        <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] text-emerald-900 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+                          <span className="flex items-center gap-1.5">
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <span>{inlineExportMessage}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setInlineExportMessage(null)}
+                            className="shrink-0 text-emerald-700 hover:text-emerald-900 dark:text-emerald-300"
+                            aria-label="ปิดข้อความ"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Shift Legend & Time Explanation */}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300">
@@ -1161,124 +1373,379 @@ export const UserPortalView: React.FC<UserPortalViewProps> = ({
                   </div>
                 </div>
 
-                {/* Weekday Headers */}
-                <div className="grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  {THAI_WEEKDAYS_SHORT.map((wd, idx) => (
-                    <div
-                      key={wd}
-                      className={`py-1.5 ${
-                        idx === 0 || idx === 6 ? 'text-rose-600 dark:text-rose-400' : ''
-                      }`}
-                    >
-                      {wd}
-                    </div>
-                  ))}
-                </div>
+                {/* Mobile Agenda View (visible on small screens when 'agenda' selected) */}
+                {inlineCalendarView === 'agenda' && (
+                  <div className="space-y-1.5 sm:hidden">
+                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((day) => {
+                      const cell = activeMonth.schedule[selectedStaff.id]?.[day];
+                      const dayReqs = myRequestsByDay[day] || [];
+                      const isSelected = day === safeSelectedDay;
+                      const wknd = isWeekend(activeMonth.yearBE, activeMonth.monthIndex, day);
+                      const holidayName = getThaiPublicHolidayName(
+                        activeMonth.yearBE,
+                        activeMonth.monthIndex,
+                        day
+                      );
+                      const weekdayShort =
+                        THAI_WEEKDAYS_SHORT[
+                          getWeekdayIndex(activeMonth.yearBE, activeMonth.monthIndex, day)
+                        ];
+                      const googleUrl = buildGoogleCalendarDayUrl(
+                        {
+                          unitName: activeUnit.name,
+                          month: activeMonth,
+                          staff: selectedStaff,
+                        },
+                        day
+                      );
 
-                {/* Calendar Days Grid */}
-                <div className="mt-1 grid grid-cols-7 gap-1.5">
-                  {calendarCells.map((day, idx) => {
-                    if (day === null) {
                       return (
                         <div
-                          key={`blank-${idx}`}
-                          className="min-h-[82px] rounded-lg bg-slate-50/50 dark:bg-slate-900/30"
-                        />
+                          key={`agenda-${day}`}
+                          onClick={() => handleCalendarDayClick(day)}
+                          className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+                            isSelected
+                              ? 'border-teal-600 bg-teal-50/70 dark:border-teal-400 dark:bg-teal-950/30'
+                              : wknd || holidayName
+                              ? 'border-slate-200 bg-rose-50/30 dark:border-slate-800 dark:bg-rose-950/10'
+                              : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/50'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <div className="w-9 shrink-0 text-center">
+                              <p
+                                className={`text-[10px] font-semibold ${
+                                  wknd || holidayName
+                                    ? 'text-rose-600 dark:text-rose-400'
+                                    : 'text-slate-400'
+                                }`}
+                              >
+                                {weekdayShort}
+                              </p>
+                              <p className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                                {day}
+                              </p>
+                            </div>
+
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-flex items-center rounded-[4px] px-1.5 py-0.5 font-mono text-[11px] font-semibold ${getShiftChipStyle(
+                                    cell?.code
+                                  )}`}
+                                >
+                                  {cell?.code ? (cell.code === 'อบรม' ? 'ปช' : cell.code) : 'OFF'}
+                                </span>
+                                <span className="truncate text-xs font-medium text-slate-800 dark:text-slate-100">
+                                  {formatShiftDescription(cell?.code)}
+                                </span>
+                                {cell?.duty && (
+                                  <span
+                                    className={`rounded-[3px] px-1 py-0.5 font-mono text-[9px] font-bold ${getDutyTagStyle(
+                                      cell.duty
+                                    )}`}
+                                  >
+                                    {cell.duty}
+                                  </span>
+                                )}
+                              </div>
+                              {(holidayName || dayReqs.length > 0 || cell?.note) && (
+                                <p className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-slate-400">
+                                  {[
+                                    holidayName,
+                                    cell?.note,
+                                    dayReqs[0]
+                                      ? `คำขอ: ${REQUEST_TYPE_LABELS[dayReqs[0].requestType]}`
+                                      : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <div
+                            className="flex shrink-0 items-center gap-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {googleUrl && (
+                              <a
+                                href={googleUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="เพิ่มเข้า Google Calendar"
+                                className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadInlineDayIcs(day)}
+                              title="บันทึกวันนี้เข้าปฏิทิน (.ics)"
+                              className="flex h-7 w-7 items-center justify-center rounded-md border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       );
-                    }
+                    })}
+                  </div>
+                )}
 
-                    const cell = activeMonth.schedule[selectedStaff.id]?.[day];
-                    const dayReqs = myRequestsByDay[day] || [];
-                    const isSelected = day === safeSelectedDay;
-                    const inSelectedRange =
-                      compareMonthDay(startMonthKey, safeStartDay, activeMonth.key, day) <= 0 &&
-                      compareMonthDay(activeMonth.key, day, safeEndMonthKey, safeEndDay) <= 0;
-                    const wknd = isWeekend(activeMonth.yearBE, activeMonth.monthIndex, day);
-                    const holidayName = getThaiPublicHolidayName(
-                      activeMonth.yearBE,
-                      activeMonth.monthIndex,
-                      day
-                    );
-                    const isDayOffHighlight = wknd || Boolean(holidayName);
-
-                    return (
-                      <button
-                        key={day}
-                        type="button"
-                        onClick={() => handleCalendarDayClick(day)}
-                        title={`วันที่ ${day} ${THAI_MONTHS[activeMonth.monthIndex]}${
-                          holidayName ? ` (${holidayName})` : ''
-                        } · ${formatShiftDescription(cell?.code)}`}
-                        className={`flex min-h-[82px] flex-col justify-between rounded-lg border p-1.5 text-left transition-colors ${
-                          isSelected
-                            ? 'border-teal-600 bg-teal-50/70 ring-1 ring-teal-600 dark:border-teal-400 dark:bg-teal-950/30 dark:ring-teal-400'
-                            : inSelectedRange
-                            ? 'border-teal-300 bg-teal-50/30 dark:border-teal-700 dark:bg-teal-950/15'
-                            : isDayOffHighlight
-                            ? 'border-slate-200 bg-rose-50/30 hover:border-slate-300 dark:border-slate-800 dark:bg-rose-950/10 dark:hover:border-slate-700'
-                            : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700'
+                {/* Calendar 7-Column Grid (always visible on sm+, or when 'grid' selected on mobile) */}
+                <div className={inlineCalendarView === 'agenda' ? 'hidden sm:block' : 'block'}>
+                  {/* Weekday Headers */}
+                  <div className="grid grid-cols-7 gap-1 sm:gap-1.5 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    {THAI_WEEKDAYS_SHORT.map((wd, idx) => (
+                      <div
+                        key={wd}
+                        className={`py-1.5 ${
+                          idx === 0 || idx === 6 ? 'text-rose-600 dark:text-rose-400' : ''
                         }`}
                       >
-                        <div className="flex w-full items-center justify-between gap-1">
-                          <span
-                            className={`font-mono text-xs font-semibold tabular-nums ${
-                              isDayOffHighlight
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-slate-700 dark:text-slate-200'
-                            }`}
-                          >
-                            {day}
-                          </span>
-                          {holidayName && !cell?.duty && (
-                            <span className="truncate rounded-[3px] bg-rose-100 px-1 py-0.5 text-[9px] font-medium leading-none text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
-                              หยุด
-                            </span>
-                          )}
-                          {cell?.duty && (
+                        {wd}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Calendar Days Grid */}
+                  <div className="mt-1 grid grid-cols-7 gap-1 sm:gap-1.5">
+                    {calendarCells.map((day, idx) => {
+                      if (day === null) {
+                        return (
+                          <div
+                            key={`blank-${idx}`}
+                            className="min-h-[60px] sm:min-h-[82px] rounded-lg bg-slate-50/50 dark:bg-slate-900/30"
+                          />
+                        );
+                      }
+
+                      const cell = activeMonth.schedule[selectedStaff.id]?.[day];
+                      const dayReqs = myRequestsByDay[day] || [];
+                      const isSelected = day === safeSelectedDay;
+                      const inSelectedRange =
+                        compareMonthDay(startMonthKey, safeStartDay, activeMonth.key, day) <= 0 &&
+                        compareMonthDay(activeMonth.key, day, safeEndMonthKey, safeEndDay) <= 0;
+                      const wknd = isWeekend(activeMonth.yearBE, activeMonth.monthIndex, day);
+                      const holidayName = getThaiPublicHolidayName(
+                        activeMonth.yearBE,
+                        activeMonth.monthIndex,
+                        day
+                      );
+                      const isDayOffHighlight = wknd || Boolean(holidayName);
+
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          onClick={() => handleCalendarDayClick(day)}
+                          title={`วันที่ ${day} ${THAI_MONTHS[activeMonth.monthIndex]}${
+                            holidayName ? ` (${holidayName})` : ''
+                          } · ${formatShiftDescription(cell?.code)}`}
+                          className={`flex min-h-[60px] sm:min-h-[82px] flex-col justify-between rounded-lg border p-1 sm:p-1.5 text-left transition-colors ${
+                            isSelected
+                              ? 'border-teal-600 bg-teal-50/70 ring-1 ring-teal-600 dark:border-teal-400 dark:bg-teal-950/30 dark:ring-teal-400'
+                              : inSelectedRange
+                              ? 'border-teal-300 bg-teal-50/30 dark:border-teal-700 dark:bg-teal-950/15'
+                              : isDayOffHighlight
+                              ? 'border-slate-200 bg-rose-50/30 hover:border-slate-300 dark:border-slate-800 dark:bg-rose-950/10 dark:hover:border-slate-700'
+                              : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex w-full items-center justify-between gap-0.5 sm:gap-1">
                             <span
-                              className={`rounded-[3px] px-1 py-0.5 font-mono text-[9px] font-bold leading-none ${getDutyTagStyle(
-                                cell.duty
-                              )}`}
+                              className={`font-mono text-[11px] sm:text-xs font-semibold tabular-nums ${
+                                isDayOffHighlight
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-slate-700 dark:text-slate-200'
+                              }`}
                             >
-                              {cell.duty}
+                              {day}
                             </span>
-                          )}
-                        </div>
-
-                        <div className="my-1 flex flex-col gap-1">
-                          <span
-                            className={`inline-flex w-fit items-center rounded-[4px] px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-tight ${getShiftChipStyle(
-                              cell?.code
-                            )}`}
-                          >
-                            {cell?.code ? (cell.code === 'อบรม' ? 'ปช' : cell.code) : 'OFF'}
-                          </span>
-                        </div>
-
-                        {dayReqs.length > 0 ? (
-                          <div className="w-full truncate font-mono text-[10px] font-medium">
-                            {dayReqs[0].status === 'approved' && (
-                              <span className="text-emerald-700 dark:text-emerald-400">
-                                ✓ {dayReqs[0].requestType === 'request_off' ? 'หยุด' : dayReqs[0].desiredShift || dayReqs[0].avoidedShift || 'อนุมัติ'}
+                            {holidayName && !cell?.duty && (
+                              <span className="hidden sm:inline truncate rounded-[3px] bg-rose-100 px-1 py-0.5 text-[9px] font-medium leading-none text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
+                                หยุด
                               </span>
                             )}
-                            {dayReqs[0].status === 'pending' && (
-                              <span className="text-amber-700 dark:text-amber-400">
-                                รอตรวจ
-                              </span>
-                            )}
-                            {dayReqs[0].status === 'rejected' && (
-                              <span className="text-rose-600 dark:text-rose-400">
-                                ไม่อนุมัติ
+                            {cell?.duty && (
+                              <span
+                                className={`rounded-[3px] px-1 py-0.5 font-mono text-[8px] sm:text-[9px] font-bold leading-none ${getDutyTagStyle(
+                                  cell.duty
+                                )}`}
+                              >
+                                {cell.duty}
                               </span>
                             )}
                           </div>
-                        ) : (
-                          <span className="h-3.5" />
+
+                          <div className="my-0.5 sm:my-1 flex flex-col gap-1">
+                            <span
+                              className={`inline-flex w-fit items-center rounded-[4px] px-1 sm:px-1.5 py-0.5 font-mono text-[10px] sm:text-[11px] font-semibold leading-tight ${getShiftChipStyle(
+                                cell?.code
+                              )}`}
+                            >
+                              {cell?.code ? (cell.code === 'อบรม' ? 'ปช' : cell.code) : 'OFF'}
+                            </span>
+                          </div>
+
+                          {dayReqs.length > 0 ? (
+                            <div className="w-full truncate font-mono text-[9px] sm:text-[10px] font-medium">
+                              {dayReqs[0].status === 'approved' && (
+                                <span className="text-emerald-700 dark:text-emerald-400">
+                                  ✓{' '}
+                                  <span className="hidden sm:inline">
+                                    {dayReqs[0].requestType === 'request_off'
+                                      ? 'หยุด'
+                                      : dayReqs[0].desiredShift ||
+                                        dayReqs[0].avoidedShift ||
+                                        'อนุมัติ'}
+                                  </span>
+                                </span>
+                              )}
+                              {dayReqs[0].status === 'pending' && (
+                                <span className="text-amber-700 dark:text-amber-400">
+                                  <span className="sm:hidden">•</span>
+                                  <span className="hidden sm:inline">รอตรวจ</span>
+                                </span>
+                              )}
+                              {dayReqs[0].status === 'rejected' && (
+                                <span className="text-rose-600 dark:text-rose-400">
+                                  <span className="sm:hidden">✕</span>
+                                  <span className="hidden sm:inline">ไม่อนุมัติ</span>
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="h-2 sm:h-3.5" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Selected Day Quick Mobile Summary & Calendar Export Card */}
+                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">
+                          วัน{selectedDayWeekdayName}ที่ {safeSelectedDay}{' '}
+                          {THAI_MONTHS[activeMonth.monthIndex]} {activeMonth.yearBE}
+                        </span>
+                        {selectedDayHolidayName && (
+                          <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                            {selectedDayHolidayName}
+                          </span>
                         )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center rounded-[4px] px-2 py-0.5 font-mono text-xs font-bold ${getShiftChipStyle(
+                            selectedDayCell?.code
+                          )}`}
+                        >
+                          {selectedDayCell?.code
+                            ? selectedDayCell.code === 'อบรม'
+                              ? 'ปช'
+                              : selectedDayCell.code
+                            : 'OFF'}
+                        </span>
+                        <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                          {formatShiftDescription(selectedDayCell?.code)}
+                        </span>
+                        {selectedDayCell?.duty && (
+                          <span
+                            className={`rounded-[4px] px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getDutyTagStyle(
+                              selectedDayCell.duty
+                            )}`}
+                          >
+                            {selectedDayCell.duty}
+                          </span>
+                        )}
+                      </div>
+
+                      {(selectedDayCell?.note || selectedDayReqs.length > 0) && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {[
+                            selectedDayCell?.note ? `หมายเหตุ: ${selectedDayCell.note}` : '',
+                            selectedDayReqs[0]
+                              ? `คำขอ: ${REQUEST_TYPE_LABELS[selectedDayReqs[0].requestType]}`
+                              : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedDayGoogleUrl && (
+                        <a
+                          href={selectedDayGoogleUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                          <span>เพิ่มลง Google</span>
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadInlineDayIcs(safeSelectedDay)}
+                        className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>บันทึกวันนี้ (.ics)</span>
                       </button>
-                    );
-                  })}
+
+                      <button
+                        type="button"
+                        onClick={handleDownloadInlineMonthIcs}
+                        className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg bg-indigo-600 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-indigo-700"
+                      >
+                        <CalendarPlus className="h-3.5 w-3.5" />
+                        <span>โหลดทั้งเดือน (.ics)</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          requestFormRef.current?.scrollIntoView({
+                            behavior: 'smooth',
+                            block: 'start',
+                          })
+                        }
+                        className="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-lg border border-teal-200 bg-teal-50 px-2.5 text-[11px] font-semibold text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200"
+                      >
+                        <Send className="h-3 w-3" />
+                        <span>ขอเวรวันนี้</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {!showInlineExportBar && inlineExportMessage && (
+                    <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] text-emerald-900 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+                      <span className="flex items-center gap-1.5">
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span>{inlineExportMessage}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setInlineExportMessage(null)}
+                        className="shrink-0 text-emerald-700 hover:text-emerald-900 dark:text-emerald-300"
+                        aria-label="ปิดข้อความ"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </section>
 
@@ -1394,10 +1861,19 @@ export const UserPortalView: React.FC<UserPortalViewProps> = ({
                 </div>
 
                 {(() => {
+                  if (isFixedClerkWardStaff(selectedStaff)) {
+                    return (
+                      <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs text-sky-900 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-200">
+                        {formatStaffShortName(selectedStaff)} ปฏิบัติงานตำแหน่ง Clerk ward (เวรเช้าวันปกติ และหยุดวันเสาร์-อาทิตย์/วันหยุดราชการอัตโนมัติ) จึงไม่สามารถแลกเวรหรือขึ้นเวรต่อแทนผู้อื่นได้
+                      </div>
+                    );
+                  }
                   const safeSwapDay = Math.min(daysInMonth, Math.max(1, swapDay));
                   const mySwapCode: ShiftCode =
                     activeMonth.schedule[selectedStaff.id]?.[safeSwapDay]?.code || 'OFF';
-                  const swapCandidates = activeStaff.filter((s) => s.id !== selectedStaff.id);
+                  const swapCandidates = activeStaff.filter(
+                    (s) => s.id !== selectedStaff.id && !isFixedClerkWardStaff(s)
+                  );
                   const chosenTarget =
                     swapCandidates.find((s) => s.id === swapTargetStaffId) || swapCandidates[0];
                   const targetCode: ShiftCode = chosenTarget

@@ -357,7 +357,7 @@
         },
         "staff": {
           "type": "array",
-          "description": "Bounded list of staff members (max 150) using native Firestore Maps."
+          "description": "Bounded list of staff members (max 150) using native Firestore Maps (includes excludeFromERService boolean for administrative nurses and fixedSchedulePolicy string for Clerk ward locked weekday-morning or admin editable weekday-morning default schedules)."
         },
         "criteria": {
           "type": "object",
@@ -389,7 +389,25 @@
         "monthIndex": { "type": "integer" },
         "schedule": {
           "type": "object",
-          "description": "Native Map of staffId -> dayNumber string -> ShiftCell map."
+          "description": "Native Map of staffId -> dayNumber string -> ShiftCell map (actual worked schedule)."
+        },
+        "plannedSchedule": {
+          "type": "object",
+          "description": "Optional pre-month baseline schedule snapshot locked before actual shift execution."
+        },
+        "plannedLockedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Thai timestamp when the pre-month baseline schedule was locked."
+        },
+        "plannedLockedBy": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Display name of the staff/approver who locked the pre-month baseline."
+        },
+        "substitutions": {
+          "type": "array",
+          "description": "Bounded list (max 200) of documented shift substitution entries with reasons for payroll export."
         },
         "savedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
         "checklistDone": {

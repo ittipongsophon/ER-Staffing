@@ -3,6 +3,7 @@ import { signInWithPopup, signOut } from 'firebase/auth';
 import {
   AlertCircle,
   CheckCircle2,
+  FileImage,
   LogIn,
   Moon,
   ShieldCheck,
@@ -10,6 +11,7 @@ import {
   SunMoon,
   Users,
 } from 'lucide-react';
+import { BrandMarkImage, LogoShowcaseModal } from './BrandLogo';
 import type { AuthUser, StaffMember, ThemeMode } from '../types/staffing';
 import { ROLE_LIST } from '../utils/rbac';
 import { formatStaffShortName } from '../utils/optimizer';
@@ -59,6 +61,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(initialError || null);
   const [preferredStaffId, setPreferredStaffId] = useState('');
+  const [showLogoModal, setShowLogoModal] = useState(false);
 
   const activeStaff = useMemo(() => staff.filter((s) => s.active), [staff]);
 
@@ -88,31 +91,45 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-[#0B1120] dark:text-slate-100">
       <header className="border-b border-slate-200 bg-white/95 dark:border-slate-800 dark:bg-[#0F172A]/95">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <BrandMarkImage
+              size={34}
+              className="rounded-lg shadow-xs"
+            />
             <span className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-              NurseAI-ER
+              ER STAFFING
             </span>
             <span className="hidden text-xs text-slate-500 sm:inline dark:text-slate-400">
-              แผนกอุบัติเหตุและฉุกเฉิน โรงพยาบาลบุรีรัมย์
+              · แผนกอุบัติเหตุและฉุกเฉิน โรงพยาบาลบุรีรัมย์
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={onCycleTheme}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            {themeMode === 'dark' ? (
-              <Moon className="h-3.5 w-3.5" />
-            ) : themeMode === 'light' ? (
-              <Sun className="h-3.5 w-3.5" />
-            ) : (
-              <SunMoon className="h-3.5 w-3.5" />
-            )}
-            <span>
-              {themeMode === 'dark' ? 'โหมดมืด' : themeMode === 'light' ? 'โหมดสว่าง' : 'ตามระบบ'}
-            </span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowLogoModal(true)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <FileImage className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+              <span>ดู / ดาวน์โหลดโลโก้</span>
+            </button>
+            <button
+              type="button"
+              onClick={onCycleTheme}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {themeMode === 'dark' ? (
+                <Moon className="h-3.5 w-3.5" />
+              ) : themeMode === 'light' ? (
+                <Sun className="h-3.5 w-3.5" />
+              ) : (
+                <SunMoon className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {themeMode === 'dark' ? 'โหมดมืด' : themeMode === 'light' ? 'โหมดสว่าง' : 'ตามระบบ'}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -121,14 +138,25 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           {/* Left: 4-Level Access Matrix Overview */}
           <div className="space-y-4 lg:col-span-7">
             <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#0F172A]">
-              <div className="flex items-center gap-2 text-xs font-semibold text-teal-700 dark:text-teal-400">
-                <ShieldCheck className="h-4 w-4" />
-                <span>ระบบยืนยันตัวตน Firebase และกำหนดสิทธิ์ 4 ระดับ (RBAC)</span>
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+                <BrandMarkImage
+                  size={84}
+                  className="rounded-xl shadow-sm"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-700 dark:text-teal-400">
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    <span>แพลตฟอร์มจัดอัตรากำลังบุคลากรทางการพยาบาลด้วยปัญญาประดิษฐ์</span>
+                  </div>
+                  <h1 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                    แผนกอุบัติเหตุและฉุกเฉิน โรงพยาบาลบุรีรัมย์
+                  </h1>
+                  <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+                    พยาบาลวิชาชีพ (RN) · Paramedic · AEMT · ผู้ช่วยเหลือคนไข้ (NA)
+                  </p>
+                </div>
               </div>
-              <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                จัดการอัตรากำลังพยาบาล ER โรงพยาบาลบุรีรัมย์อย่างปลอดภัย
-              </h1>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              <p className="mt-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
                 แยกสิทธิ์การเข้าถึงและบทบาทหน้าที่ชัดเจนบนมาตรฐาน Firebase Authentication และกฎความปลอดภัย Firestore ตั้งแต่การดูเวร/ขอเวรของผู้ปฏิบัติงาน ไปจนถึงการจัดเวร การอนุมัติเวร และการบริหารบัญชีผู้ใช้งาน
               </p>
 
@@ -243,6 +271,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           </div>
         </div>
       </main>
+
+      {showLogoModal && <LogoShowcaseModal onClose={() => setShowLogoModal(false)} />}
     </div>
   );
 };

@@ -28,9 +28,13 @@ import {
   canPerformEMS,
   canPerformERRegistry,
   getBennerFromYears,
+  isExcludedFromERService,
+  isFixedClerkWardStaff,
+  isServiceStaff,
   SHIFT_TIME_DEFINITIONS,
   with1669Eligibility,
   withEMSEligibility,
+  withERServiceExclusion,
   withRegistryEligibility,
 } from '../utils/optimizer';
 import { buildAuthHeaders } from '../utils/rbac';
@@ -95,7 +99,7 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
 }) => {
   const [search, setSearch] = useState('');
   const [profFilter, setProfFilter] = useState<'ALL' | Profession>('ALL');
-  const [dutyFilter, setDutyFilter] = useState<'ALL' | 'RG' | 'EMS' | '1669'>('ALL');
+  const [dutyFilter, setDutyFilter] = useState<'ALL' | 'RG' | 'EMS' | '1669' | 'NON_SERVICE'>('ALL');
   const [showAddForm, setShowAddForm] = useState(initialOpenAddForm);
   const [showExcelPaste, setShowExcelPaste] = useState(false);
   const [excelText, setExcelText] = useState('');
@@ -115,6 +119,18 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
   const [newCan1669, setNewCan1669] = useState(false);
   const [addFormError, setAddFormError] = useState<string | null>(null);
 
+  const serviceStaffCount = useMemo(
+    () => staff.filter((s) => isServiceStaff(s)).length,
+    [staff]
+  );
+  const nonServiceAdminCount = useMemo(
+    () => staff.filter((s) => s.active && isExcludedFromERService(s)).length,
+    [staff]
+  );
+  const clerkWardCount = useMemo(
+    () => staff.filter((s) => s.active && isFixedClerkWardStaff(s)).length,
+    [staff]
+  );
   const rgEligibleCount = useMemo(
     () => staff.filter((s) => s.active && canPerformERRegistry(s)).length,
     [staff]
@@ -135,8 +151,11 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
       if (dutyFilter === 'RG' && !canPerformERRegistry(s)) return false;
       if (dutyFilter === 'EMS' && !canPerformEMS(s)) return false;
       if (dutyFilter === '1669' && !canPerform1669(s)) return false;
+      if (dutyFilter === 'NON_SERVICE' && !isExcludedFromERService(s)) return false;
       if (!q) return true;
       return `${s.prefix}${s.firstName} ${s.lastName} ${s.regCode || ''} ${
+        isExcludedFromERService(s) ? 'บริหาร ไม่นับ service er' : 'service er'
+      } ${
         canPerformERRegistry(s) ? 'rg registry' : ''
       } ${canPerformEMS(s) ? 'ems' : ''} ${canPerform1669(s) ? '1669' : ''}`
         .toLowerCase()
@@ -162,6 +181,14 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
         }
         return merged;
       })
+    );
+  };
+
+  const toggleERServiceExclusion = (id: string) => {
+    onUpdateStaff(
+      staff.map((s) =>
+        s.id === id ? withERServiceExclusion(s, !isExcludedFromERService(s)) : s
+      )
     );
   };
 
@@ -324,8 +351,8 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
 
   return (
     <ModalShell
-      title={`รายชื่อบุคลากร (${staff.length} คน · RG ${rgEligibleCount} · EMS ${emsEligibleCount} · 1669 ${c1669EligibleCount})`}
-      subtitle="ตรวจสอบและแก้ไขข้อมูลบุคลากร กำหนดสิทธิ์หน้าที่เฉพาะทาง (RG, EMS, 1669) ได้ทุกวิชาชีพ และวางข้อมูลจาก Excel ได้โดยตรง"
+      title={`รายชื่อบุคลากร (${staff.length} คน · นับ Service ER ${serviceStaffCount} · บริหารไม่นับ ${nonServiceAdminCount}${clerkWardCount > 0 ? ` · Clerk ward ${clerkWardCount}` : ''})`}
+      subtitle="ตรวจสอบและแก้ไขข้อมูลบุคลากร กำหนดสิทธิ์หน้าที่เฉพาะทาง (RG, EMS, 1669) รวมถึงแยกผู้บริหารหน่วยงานและ Clerk ward ออกจากกำลังคน Service ER"
       onClose={onClose}
       wide
     >
@@ -389,6 +416,14 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
                   activeClass:
                     'border-indigo-600 bg-indigo-50 text-indigo-800 dark:border-indigo-500 dark:bg-indigo-950/60 dark:text-indigo-200',
                   badgeClass: 'bg-indigo-600 text-white',
+                },
+                {
+                  key: 'NON_SERVICE' as const,
+                  badge: 'บริหารไม่นับ ER',
+                  count: nonServiceAdminCount,
+                  activeClass:
+                    'border-amber-600 bg-amber-50 text-amber-800 dark:border-amber-500 dark:bg-amber-950/60 dark:text-amber-200',
+                  badgeClass: 'bg-amber-600 text-white',
                 },
               ]
             ).map((opt) => {
@@ -696,6 +731,7 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
               <th className="px-2.5 py-2.5 text-center font-medium whitespace-nowrap">ER Registry (RG)</th>
               <th className="px-2.5 py-2.5 text-center font-medium whitespace-nowrap">EMS</th>
               <th className="px-2.5 py-2.5 text-center font-medium whitespace-nowrap">1669</th>
+              <th className="px-2.5 py-2.5 text-center font-medium whitespace-nowrap">นับ Service ER</th>
               <th className="px-3 py-2.5 text-center font-medium">จัดการ</th>
             </tr>
           </thead>
@@ -867,6 +903,41 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
                     );
                   })()}
                 </td>
+                <td className="px-2.5 py-1.5 text-center">
+                  {(() => {
+                    const isClerk = isFixedClerkWardStaff(s);
+                    if (isClerk) {
+                      return (
+                        <span
+                          title="Clerk ward: หยุดตรงตามวันหยุดราชการ/ส-อา และขึ้นเฉพาะเวรเช้าวันปกติ ไม่ต่อเวรใดๆ"
+                          className="inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-[5px] border border-sky-300 bg-sky-50 px-2 text-[11px] font-medium text-sky-800 dark:border-sky-700/80 dark:bg-sky-950/60 dark:text-sky-200"
+                        >
+                          Clerk ward · เช้าปกติ
+                        </span>
+                      );
+                    }
+                    const excluded = isExcludedFromERService(s);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => toggleERServiceExclusion(s.id)}
+                        aria-pressed={excluded}
+                        title={
+                          excluded
+                            ? 'บริหารหน่วยงาน: ไม่นับเป็นอัตรากำลังที่ service ที่ ER ในทุกเดือน (คลิกเพื่อเปลี่ยนเป็นนับ Service ER)'
+                            : 'นับเป็นอัตรากำลัง Service ER (คลิกเพื่อยกเว้นกรณีบริหารหน่วยงาน)'
+                        }
+                        className={`inline-flex h-7 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 text-[11px] font-medium transition-colors ${
+                          excluded
+                            ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-700/80 dark:bg-amber-950/60 dark:text-amber-200 dark:hover:bg-amber-900/60'
+                            : 'border-teal-200 bg-teal-50/70 text-teal-800 hover:bg-teal-100 dark:border-teal-800/70 dark:bg-teal-950/40 dark:text-teal-200 dark:hover:bg-teal-900/50'
+                        }`}
+                      >
+                        {excluded ? 'บริหาร · ไม่นับ ER' : 'นับ Service ER'}
+                      </button>
+                    );
+                  })()}
+                </td>
                 <td className="px-3 py-1.5 text-center">
                   <button
                     type="button"
@@ -882,7 +953,7 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
             {filtered.length === 0 && (
               <tr>
                 <td
-                  colSpan={12}
+                  colSpan={13}
                   className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400"
                 >
                   ไม่พบรายชื่อบุคลากรที่ตรงกับเงื่อนไขการกรอง
@@ -916,7 +987,7 @@ export const CriteriaModal: React.FC<CriteriaModalProps> = ({
 }) => {
   const [draft, setDraft] = useState<ShiftCriteria>(() => JSON.parse(JSON.stringify(criteria)));
 
-  const rns = useMemo(() => staff.filter((s) => s.active && s.profession === 'RN'), [staff]);
+  const rns = useMemo(() => staff.filter((s) => isServiceStaff(s) && s.profession === 'RN'), [staff]);
 
   const updateRNField = (
     shift: 'ด' | 'ช' | 'บ',
