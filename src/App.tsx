@@ -61,6 +61,7 @@ import {
   isLeaveCode,
   isOfficialPublicOrWeekendHoliday,
   isServiceStaff,
+  normalizeShiftCriteria,
   parseMonthKey,
   THAI_MONTHS,
   THAI_MONTHS_SHORT,
@@ -192,11 +193,13 @@ function normalizeUnitStaffAndMonths(unit: UnitWorkspace): {
       ? s.canDoEMS
       : s.profession === 'Paramedic' ||
         s.profession === 'AEMT' ||
+        s.profession === 'EMT' ||
         (s.skills?.some((sk) => /\bems\b/i.test(sk)) ?? false);
     const inferred1669 = has1669
       ? s.canDo1669
       : s.profession === 'Paramedic' ||
         s.profession === 'AEMT' ||
+        s.profession === 'EMT' ||
         (s.skills?.some((sk) => /1669/.test(sk)) ?? false);
     const inferredExclude = hasExclude
       ? s.excludeFromERService
@@ -220,6 +223,16 @@ function normalizeUnitStaffAndMonths(unit: UnitWorkspace): {
         : {}),
     };
   });
+
+  const needsCriteriaMigration =
+    !unit.criteria ||
+    !unit.criteria.paramedic ||
+    !unit.criteria.aemt ||
+    !unit.criteria.emt;
+  const nextCriteria = normalizeShiftCriteria(unit.criteria);
+  if (needsCriteriaMigration) {
+    unitChanged = true;
+  }
 
   const nextMonths: Record<string, MonthRecord> = { ...(unit.months || {}) };
   let monthsChanged = false;
@@ -245,6 +258,7 @@ function normalizeUnitStaffAndMonths(unit: UnitWorkspace): {
     unit: {
       ...unit,
       staff: nextStaff,
+      criteria: nextCriteria,
       months: nextMonths,
     },
     changed: true,
@@ -532,8 +546,7 @@ export default function App() {
             const baseUnit: UnitWorkspace = {
               ...u,
               staff: Array.isArray(u.staff) ? u.staff : [],
-              criteria:
-                u.criteria && u.criteria.rn ? { ...DEFAULT_CRITERIA, ...u.criteria } : DEFAULT_CRITERIA,
+              criteria: normalizeShiftCriteria(u.criteria),
               months: u.months && typeof u.months === 'object' ? u.months : {},
             };
             return normalizeUnitStaffAndMonths(baseUnit).unit;
@@ -1132,10 +1145,11 @@ export default function App() {
         if (!parsed.name || !Array.isArray(parsed.staff)) {
           throw new Error('Invalid format');
         }
-        const importedUnit: UnitWorkspace = {
+        const importedUnit: UnitWorkspace = normalizeUnitStaffAndMonths({
           ...parsed,
           id: `imp-${Date.now()}`,
-        };
+          criteria: normalizeShiftCriteria(parsed.criteria),
+        }).unit;
         const nextUnits = [...units, importedUnit];
         const firstMonthKey = Object.keys(importedUnit.months || {}).sort().pop() || activeMonthKey;
         setUnits(nextUnits);
@@ -1178,7 +1192,8 @@ export default function App() {
   };
 
   const handleUpdateCriteria = (nextCriteria: ShiftCriteria) => {
-    const updatedUnit = { ...activeUnit, criteria: nextCriteria };
+    const normalizedCriteria = normalizeShiftCriteria(nextCriteria);
+    const updatedUnit = { ...activeUnit, criteria: normalizedCriteria };
     const nextUnits = units.map((u) =>
       u.id === activeUnit.id ? updatedUnit : u
     );

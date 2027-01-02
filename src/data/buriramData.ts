@@ -78,6 +78,21 @@ export const DEFAULT_CRITERIA: ShiftCriteria = {
     ช: { total: 16, y0_1: 4, y1_3: 2, y3_5: 2, y5_10: 2, y10_plus: 6 },
     บ: { total: 16, y0_1: 4, y1_3: 1, y3_5: 3, y5_10: 3, y10_plus: 5 },
   },
+  paramedic: {
+    ด: 1,
+    ช: 2,
+    บ: 2,
+  },
+  aemt: {
+    ด: 1,
+    ช: 2,
+    บ: 2,
+  },
+  emt: {
+    ด: 0,
+    ช: 0,
+    บ: 0,
+  },
   paramedicAemt: {
     ด: 2,
     ช: 4,

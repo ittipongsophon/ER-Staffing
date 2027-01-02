@@ -338,6 +338,9 @@ export const PSSUQView: React.FC<PSSUQViewProps> = ({ submissions, onSubmitSurve
                 <option value="เจ้าพนักงานฉุกเฉินการแพทย์ (AEMT)">
                   เจ้าพนักงานฉุกเฉินการแพทย์ (AEMT)
                 </option>
+                <option value="พนักงานฉุกเฉินการแพทย์ (EMT)">
+                  พนักงานฉุกเฉินการแพทย์ (EMT)
+                </option>
                 <option value="ผู้ช่วยเหลือคนไข้ (Nurse Aide)">ผู้ช่วยเหลือคนไข้ (Nurse Aide)</option>
               </select>
             </div>

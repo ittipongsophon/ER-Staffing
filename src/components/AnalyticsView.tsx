@@ -28,6 +28,7 @@ import {
   getDaysInMonth,
   getShiftsInCode,
   isServiceStaff,
+  normalizeShiftCriteria,
   THAI_MONTHS,
 } from '../utils/optimizer';
 
@@ -134,6 +135,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         subtitle: 'ทีมกู้ชีพขั้นพื้นฐาน-ระดับกลาง และระบบสั่งการ',
       },
       {
+        profession: 'EMT',
+        label: 'พนักงานฉุกเฉินการแพทย์ (EMT)',
+        subtitle: 'ทีมปฏิบัติการฉุกเฉินการแพทย์ขั้นพื้นฐาน (BLS) และ EMS',
+      },
+      {
         profession: 'NA',
         label: 'ผู้ช่วยเหลือคนไข้ (NA)',
         subtitle: 'งานบริการผู้ป่วย เคลื่อนย้าย และลงทะเบียนฉุกเฉิน',
@@ -220,23 +226,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       id: 'unit-report',
       name: unitName,
       staff,
-      criteria: criteria || {
-        rn: {
-          ด: { total: 6, y0_1: 1, y1_3: 2, y3_5: 1, y5_10: 1, y10_plus: 1 },
-          ช: { total: 8, y0_1: 1, y1_3: 2, y3_5: 2, y5_10: 2, y10_plus: 1 },
-          บ: { total: 8, y0_1: 1, y1_3: 2, y3_5: 2, y5_10: 2, y10_plus: 1 },
-        },
-        paramedicAemt: { ด: 2, ช: 2, บ: 2 },
-        na: { ด: 2, ช: 3, บ: 2 },
-        otherTasks: {
-          ด: { ems: 1, call1669: 1, service: 1, registry: 1 },
-          ช: { ems: 1, call1669: 1, service: 1, registry: 1 },
-          บ: { ems: 1, call1669: 1, service: 1, registry: 1 },
-        },
-        maxShiftsPerPerson: null,
-        minShiftsPerPerson: null,
-        maxConsecutive: 6,
-      },
+      criteria: normalizeShiftCriteria(criteria),
       months: { [activeMonth.key]: activeMonth },
     };
   }, [activeUnit, unitName, staff, criteria, activeMonth]);

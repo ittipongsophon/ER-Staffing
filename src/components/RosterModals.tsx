@@ -31,6 +31,7 @@ import {
   isExcludedFromERService,
   isFixedClerkWardStaff,
   isServiceStaff,
+  normalizeShiftCriteria,
   SHIFT_TIME_DEFINITIONS,
   with1669Eligibility,
   withEMSEligibility,
@@ -206,8 +207,8 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
   const handleChangeNewProfession = (prof: Profession) => {
     setNewProfession(prof);
     setNewCanRG(prof === 'NA');
-    setNewCanEMS(prof === 'Paramedic' || prof === 'AEMT');
-    setNewCan1669(prof === 'Paramedic' || prof === 'AEMT');
+    setNewCanEMS(prof === 'Paramedic' || prof === 'AEMT' || prof === 'EMT');
+    setNewCan1669(prof === 'Paramedic' || prof === 'AEMT' || prof === 'EMT');
   };
 
   const handleCreateStaff = (e: React.FormEvent) => {
@@ -231,7 +232,7 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
           : ['Basic CPR', 'IV Access']
         : newProfession === 'Paramedic'
         ? ['ALS', 'ACLS']
-        : newProfession === 'AEMT'
+        : newProfession === 'AEMT' || newProfession === 'EMT'
         ? ['BLS']
         : ['Patient Transfer'];
 
@@ -297,7 +298,13 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
       let profession: Profession = 'RN';
       if (rawProf.includes('paramedic') || rawProf.includes('นักปฏิบัติ')) profession = 'Paramedic';
       else if (rawProf.includes('aemt') || rawProf.includes('เจ้าพนักงาน')) profession = 'AEMT';
-      else if (rawProf.includes('na') || rawProf.includes('ผู้ช่วย')) profession = 'NA';
+      else if (
+        rawProf.includes('emt') ||
+        rawProf.includes('พนักงานฉุกเฉิน') ||
+        rawProf.includes('เวชกิจฉุกเฉิน')
+      ) {
+        profession = 'EMT';
+      } else if (rawProf.includes('na') || rawProf.includes('ผู้ช่วย')) profession = 'NA';
       const regCode = (cols[5] || '').trim();
       const dutyCol = (cols[6] || '').trim().toLowerCase();
       const explicitFalse = ['no', 'false', '0', 'ไม่', 'ไม่มี'].includes(dutyCol);
@@ -312,10 +319,14 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
       const canDoRegistry = hasRgToken || (profession === 'NA' && !explicitFalse && !dutyCol);
       const canDoEMS =
         hasEmsToken ||
-        ((profession === 'Paramedic' || profession === 'AEMT') && !explicitFalse && !dutyCol);
+        ((profession === 'Paramedic' || profession === 'AEMT' || profession === 'EMT') &&
+          !explicitFalse &&
+          !dutyCol);
       const canDo1669 =
         has1669Token ||
-        ((profession === 'Paramedic' || profession === 'AEMT') && !explicitFalse && !dutyCol);
+        ((profession === 'Paramedic' || profession === 'AEMT' || profession === 'EMT') &&
+          !explicitFalse &&
+          !dutyCol);
 
       let member: StaffMember = {
         id: `imp-${Date.now()}-${idx}`,
@@ -372,6 +383,7 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
                 ['RN', 'พยาบาล ER'],
                 ['Paramedic', 'Paramedic'],
                 ['AEMT', 'AEMT'],
+                ['EMT', 'EMT'],
                 ['NA', 'ผู้ช่วยเหลือคนไข้'],
               ] as const
             ).map(([val, lbl]) => (
@@ -583,6 +595,7 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
                 <option value="RN">พยาบาล (RN)</option>
                 <option value="Paramedic">Paramedic</option>
                 <option value="AEMT">AEMT</option>
+                <option value="EMT">EMT</option>
                 <option value="NA">ผู้ช่วยเหลือคนไข้</option>
               </select>
             </div>
@@ -687,7 +700,7 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
       {showExcelPaste && (
         <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-900/70">
           <p className="mb-2 text-xs font-medium text-slate-700 dark:text-slate-300">
-            คัดลอกแถวจาก Excel แล้ววางที่นี่ (คอลัมน์: คำนำหน้า, ชื่อ, นามสกุล, อายุงาน(ปี), วิชาชีพ [RN/Paramedic/AEMT/NA], Reg, สิทธิ์หน้าที่ [RG / EMS / 1669])
+            คัดลอกแถวจาก Excel แล้ววางที่นี่ (คอลัมน์: คำนำหน้า, ชื่อ, นามสกุล, อายุงาน(ปี), วิชาชีพ [RN/Paramedic/AEMT/EMT/NA], Reg, สิทธิ์หน้าที่ [RG / EMS / 1669])
           </p>
           <textarea
             rows={4}
@@ -796,6 +809,7 @@ export const StaffListModal: React.FC<StaffModalProps> = ({
                     <option value="RN">พยาบาล</option>
                     <option value="Paramedic">Paramedic</option>
                     <option value="AEMT">AEMT</option>
+                    <option value="EMT">EMT</option>
                     <option value="NA">ผู้ช่วยเหลือคนไข้</option>
                   </select>
                 </td>
@@ -985,9 +999,19 @@ export const CriteriaModal: React.FC<CriteriaModalProps> = ({
   onSaveCriteria,
   onClose,
 }) => {
-  const [draft, setDraft] = useState<ShiftCriteria>(() => JSON.parse(JSON.stringify(criteria)));
+  const [draft, setDraft] = useState<ShiftCriteria>(() => normalizeShiftCriteria(criteria));
 
-  const rns = useMemo(() => staff.filter((s) => isServiceStaff(s) && s.profession === 'RN'), [staff]);
+  const serviceStaff = useMemo(() => staff.filter((s) => isServiceStaff(s)), [staff]);
+  const rns = useMemo(() => serviceStaff.filter((s) => s.profession === 'RN'), [serviceStaff]);
+  const supportStaffCounts = useMemo(
+    () => ({
+      paramedic: serviceStaff.filter((s) => s.profession === 'Paramedic').length,
+      aemt: serviceStaff.filter((s) => s.profession === 'AEMT').length,
+      emt: serviceStaff.filter((s) => s.profession === 'EMT').length,
+      na: serviceStaff.filter((s) => s.profession === 'NA').length,
+    }),
+    [serviceStaff]
+  );
 
   const updateRNField = (
     shift: 'ด' | 'ช' | 'บ',
@@ -1005,6 +1029,29 @@ export const CriteriaModal: React.FC<CriteriaModalProps> = ({
         },
       },
     }));
+  };
+
+  const updateSupportField = (
+    role: 'paramedic' | 'aemt' | 'emt' | 'na',
+    shift: 'ด' | 'ช' | 'บ',
+    value: number
+  ) => {
+    const safeVal = Math.max(0, Math.min(15, value));
+    setDraft((prev) => {
+      const next = {
+        ...prev,
+        [role]: {
+          ...prev[role],
+          [shift]: safeVal,
+        },
+      };
+      next.paramedicAemt = {
+        ด: next.paramedic['ด'] + next.aemt['ด'] + next.emt['ด'],
+        ช: next.paramedic['ช'] + next.aemt['ช'] + next.emt['ช'],
+        บ: next.paramedic['บ'] + next.aemt['บ'] + next.emt['บ'],
+      };
+      return next;
+    });
   };
 
   const updateOtherTask = (
@@ -1055,6 +1102,29 @@ export const CriteriaModal: React.FC<CriteriaModalProps> = ({
 
     const avgAll = rns.length > 0 ? Math.round((totalPerDay * daysInMonth) / rns.length) : 0;
 
+    const supportRows = [
+      {
+        label: 'Paramedic',
+        req: shifts.reduce((s, sh) => s + draft.paramedic[sh], 0) * daysInMonth,
+        avail: supportStaffCounts.paramedic,
+      },
+      {
+        label: 'AEMT',
+        req: shifts.reduce((s, sh) => s + draft.aemt[sh], 0) * daysInMonth,
+        avail: supportStaffCounts.aemt,
+      },
+      {
+        label: 'EMT',
+        req: shifts.reduce((s, sh) => s + draft.emt[sh], 0) * daysInMonth,
+        avail: supportStaffCounts.emt,
+      },
+      {
+        label: 'ผู้ช่วยเหลือคนไข้ (NA)',
+        req: shifts.reduce((s, sh) => s + draft.na[sh], 0) * daysInMonth,
+        avail: supportStaffCounts.na,
+      },
+    ];
+
     return {
       rows: [
         { label: 'อายุงาน ≥1 ปี', req: req1Plus, avail: avail1Plus },
@@ -1062,10 +1132,11 @@ export const CriteriaModal: React.FC<CriteriaModalProps> = ({
         { label: 'อายุงาน ≥5 ปี', req: req5Plus, avail: avail5Plus },
         { label: 'อายุงาน ≥10 ปี', req: req10Plus, avail: avail10Plus },
       ],
+      supportRows,
       avgAll,
       totalRN: rns.length,
     };
-  }, [draft, rns, daysInMonth]);
+  }, [draft, rns, supportStaffCounts, daysInMonth]);
 
   const shiftBadgeColor = (sh: 'ด' | 'ช' | 'บ') =>
     sh === 'ด'
@@ -1197,6 +1268,27 @@ export const CriteriaModal: React.FC<CriteriaModalProps> = ({
             </span>{' '}
             ({loadSummary.totalRN} คน)
           </p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-200/70 pt-2 text-[11px] tabular-nums dark:border-slate-800">
+            {loadSummary.supportRows.map((sr) => {
+              const perPerson = sr.avail > 0 ? Math.round(sr.req / sr.avail) : 0;
+              const warn = sr.req > 0 && (sr.avail === 0 || perPerson > 26);
+              return (
+                <span
+                  key={sr.label}
+                  className={
+                    warn
+                      ? 'font-medium text-amber-700 dark:text-amber-400'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }
+                >
+                  {sr.label}:{' '}
+                  <span className="font-mono font-semibold">{sr.req}</span> เวร /{' '}
+                  <span className="font-mono font-semibold">{sr.avail}</span> คน
+                  {sr.avail > 0 && sr.req > 0 ? ` (~${perPerson})` : sr.req > 0 ? ' (ยังไม่มีบุคลากร)' : ''}
+                </span>
+              );
+            })}
+          </div>
         </div>
 
         {/* Section 2: Support teams & ER other duties */}
@@ -1209,8 +1301,12 @@ export const CriteriaModal: React.FC<CriteriaModalProps> = ({
               <thead>
                 <tr className="text-slate-500 dark:text-slate-400">
                   <th className="pb-2 text-left font-medium">เวร</th>
-                  <th className="pb-2 font-medium">Paramedic/AEMT</th>
-                  <th className="pb-2 font-medium">ผู้ช่วยเหลือคนไข้</th>
+                  <th className="pb-2 font-medium">Paramedic</th>
+                  <th className="pb-2 font-medium">AEMT</th>
+                  <th className="pb-2 font-medium">EMT</th>
+                  <th className="pb-2 font-medium" title="ผู้ช่วยเหลือคนไข้ (NA)">
+                    NA
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1225,42 +1321,24 @@ export const CriteriaModal: React.FC<CriteriaModalProps> = ({
                         {sh}
                       </span>
                     </td>
-                    <td className="py-1.5">
-                      <input
-                        type="number"
-                        min={0}
-                        max={12}
-                        value={draft.paramedicAemt[sh]}
-                        onChange={(e) =>
-                          setDraft((p) => ({
-                            ...p,
-                            paramedicAemt: {
-                              ...p.paramedicAemt,
-                              [sh]: Math.max(0, Number.parseInt(e.target.value, 10) || 0),
-                            },
-                          }))
-                        }
-                        className="h-8 w-16 rounded-md border border-slate-200 bg-white px-2 text-center font-mono tabular-nums dark:border-slate-700 dark:bg-slate-900"
-                      />
-                    </td>
-                    <td className="py-1.5">
-                      <input
-                        type="number"
-                        min={0}
-                        max={12}
-                        value={draft.na[sh]}
-                        onChange={(e) =>
-                          setDraft((p) => ({
-                            ...p,
-                            na: {
-                              ...p.na,
-                              [sh]: Math.max(0, Number.parseInt(e.target.value, 10) || 0),
-                            },
-                          }))
-                        }
-                        className="h-8 w-16 rounded-md border border-slate-200 bg-white px-2 text-center font-mono tabular-nums dark:border-slate-700 dark:bg-slate-900"
-                      />
-                    </td>
+                    {(['paramedic', 'aemt', 'emt', 'na'] as const).map((roleKey) => (
+                      <td key={roleKey} className="px-0.5 py-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          max={15}
+                          value={draft[roleKey][sh]}
+                          onChange={(e) =>
+                            updateSupportField(
+                              roleKey,
+                              sh,
+                              Number.parseInt(e.target.value, 10) || 0
+                            )
+                          }
+                          className="h-8 w-12 rounded-md border border-slate-200 bg-white px-1 text-center font-mono tabular-nums dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>
@@ -1385,7 +1463,7 @@ export const CriteriaModal: React.FC<CriteriaModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              onSaveCriteria(draft);
+              onSaveCriteria(normalizeShiftCriteria(draft));
               onClose();
             }}
             className="h-9 rounded-lg bg-teal-700 px-4 text-xs font-medium text-white hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500"
@@ -1694,7 +1772,7 @@ export const ShiftCountsModal: React.FC<ShiftCountsModalProps> = ({ oa, onClose 
           {(
             [
               ['RN', 'พยาบาล ER'],
-              ['SUPPORT', 'Paramedic / AEMT / NA'],
+              ['SUPPORT', 'Paramedic / AEMT / EMT / NA'],
               ['ALL', 'ทั้งหมด'],
             ] as const
           ).map(([val, lbl]) => (

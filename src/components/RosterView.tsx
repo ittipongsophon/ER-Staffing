@@ -72,6 +72,7 @@ import {
   isLeaveCode,
   isServiceStaff,
   isWeekend,
+  normalizeShiftCriteria,
   SHIFT_TIME_DEFINITIONS,
   type ShiftSafetyDeficit,
   THAI_MONTHS,
@@ -213,7 +214,7 @@ export const RosterView: React.FC<RosterViewProps> = ({
     value: string;
   } | null>(null);
 
-  const [groupFilter, setGroupFilter] = useState<'ALL' | 'RN' | 'MEDIC' | 'NA'>('ALL');
+  const [groupFilter, setGroupFilter] = useState<'ALL' | 'RN' | 'Paramedic' | 'AEMT' | 'EMT' | 'NA'>('ALL');
   const [dutyFilter, setDutyFilter] = useState<'ALL' | 'RG' | 'EMS' | '1669'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [offPaintMode, setOffPaintMode] = useState(false);
@@ -245,6 +246,11 @@ export const RosterView: React.FC<RosterViewProps> = ({
   const daysArray = useMemo(() => Array.from({ length: daysInMonth }, (_, i) => i + 1), [daysInMonth]);
   const monthLabel = `${THAI_MONTHS[activeMonth.monthIndex]} ${activeMonth.yearBE}`;
   const clampedReadinessDay = Math.min(Math.max(1, selectedReadinessDay), daysInMonth);
+
+  const safeCriteria = useMemo(
+    () => normalizeShiftCriteria(activeUnit.criteria),
+    [activeUnit.criteria]
+  );
 
   const activeStaff = useMemo(() => activeUnit.staff.filter((s) => s.active), [activeUnit.staff]);
   const registryEligibleCount = useMemo(
@@ -349,13 +355,25 @@ export const RosterView: React.FC<RosterViewProps> = ({
         members: activeStaff.filter((s) => s.profession === 'RN' && match(s)),
       });
     }
-    if (groupFilter === 'ALL' || groupFilter === 'MEDIC') {
+    if (groupFilter === 'ALL' || groupFilter === 'Paramedic') {
       groups.push({
-        id: 'MEDIC',
-        title: 'Paramedic / AEMT',
-        members: activeStaff.filter(
-          (s) => (s.profession === 'Paramedic' || s.profession === 'AEMT') && match(s)
-        ),
+        id: 'Paramedic',
+        title: 'Paramedic',
+        members: activeStaff.filter((s) => s.profession === 'Paramedic' && match(s)),
+      });
+    }
+    if (groupFilter === 'ALL' || groupFilter === 'AEMT') {
+      groups.push({
+        id: 'AEMT',
+        title: 'AEMT',
+        members: activeStaff.filter((s) => s.profession === 'AEMT' && match(s)),
+      });
+    }
+    if (groupFilter === 'ALL' || groupFilter === 'EMT') {
+      groups.push({
+        id: 'EMT',
+        title: 'EMT',
+        members: activeStaff.filter((s) => s.profession === 'EMT' && match(s)),
       });
     }
     if (groupFilter === 'ALL' || groupFilter === 'NA') {
@@ -374,7 +392,9 @@ export const RosterView: React.FC<RosterViewProps> = ({
       number,
       {
         rn: { ด: number; ช: number; บ: number };
-        medic: { ด: number; ช: number; บ: number };
+        paramedic: { ด: number; ช: number; บ: number };
+        aemt: { ด: number; ช: number; บ: number };
+        emt: { ด: number; ช: number; บ: number };
         na: { ด: number; ช: number; บ: number };
         ems: { ด: number; ช: number; บ: number };
         c1669: { ด: number; ช: number; บ: number };
@@ -385,7 +405,9 @@ export const RosterView: React.FC<RosterViewProps> = ({
     for (let d = 1; d <= daysInMonth; d++) {
       result[d] = {
         rn: { ด: 0, ช: 0, บ: 0 },
-        medic: { ด: 0, ช: 0, บ: 0 },
+        paramedic: { ด: 0, ช: 0, บ: 0 },
+        aemt: { ด: 0, ช: 0, บ: 0 },
+        emt: { ด: 0, ช: 0, บ: 0 },
         na: { ด: 0, ช: 0, บ: 0 },
         ems: { ด: 0, ช: 0, บ: 0 },
         c1669: { ด: 0, ช: 0, บ: 0 },
@@ -400,7 +422,9 @@ export const RosterView: React.FC<RosterViewProps> = ({
         const canRg = canPerformERRegistry(s);
         for (const sh of shifts) {
           if (s.profession === 'RN') result[d].rn[sh]++;
-          else if (s.profession === 'Paramedic' || s.profession === 'AEMT') result[d].medic[sh]++;
+          else if (s.profession === 'Paramedic') result[d].paramedic[sh]++;
+          else if (s.profession === 'AEMT') result[d].aemt[sh]++;
+          else if (s.profession === 'EMT') result[d].emt[sh]++;
           else result[d].na[sh]++;
 
           if (canEms) result[d].ems[sh]++;
@@ -1080,18 +1104,14 @@ export const RosterView: React.FC<RosterViewProps> = ({
             placeholder="ค้นหาชื่อบุคลากร..."
             className="h-8 w-48 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 focus:border-teal-600 focus:outline-none dark:border-slate-800 dark:bg-[#111827] dark:text-slate-100"
           />
-          <div className="flex items-center gap-1 rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800/80">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/70 p-0.5 dark:bg-slate-800/80">
             {(
               [
                 ['ALL', `ทั้งหมด (${activeStaff.length})`],
                 ['RN', `พยาบาล ER (${activeStaff.filter((s) => s.profession === 'RN').length})`],
-                [
-                  'MEDIC',
-                  `Paramedic/AEMT (${
-                    activeStaff.filter((s) => s.profession === 'Paramedic' || s.profession === 'AEMT')
-                      .length
-                  })`,
-                ],
+                ['Paramedic', `Paramedic (${activeStaff.filter((s) => s.profession === 'Paramedic').length})`],
+                ['AEMT', `AEMT (${activeStaff.filter((s) => s.profession === 'AEMT').length})`],
+                ['EMT', `EMT (${activeStaff.filter((s) => s.profession === 'EMT').length})`],
                 ['NA', `ผู้ช่วยเหลือคนไข้ (${activeStaff.filter((s) => s.profession === 'NA').length})`],
               ] as const
             ).map(([val, lbl]) => (
@@ -1617,110 +1637,163 @@ export const RosterView: React.FC<RosterViewProps> = ({
 
             {/* Sticky Bottom Daily Coverage Summary Footer (Exact to Manual p.84!) */}
             <tfoot className="sticky bottom-0 z-20 bg-slate-100 shadow-[0_-1px_0_0_rgba(148,163,184,0.25)] dark:bg-[#0B1221]">
-              {(
-                [
-                  {
-                    key: 'rn-ด',
-                    sh: 'ด' as const,
-                    label: `พยาบาล ER (ต้องการ ${activeUnit.criteria.rn['ด'].total})`,
-                    target: activeUnit.criteria.rn['ด'].total,
-                    getVal: (d: number) => dailyTotals[d].rn['ด'],
-                  },
-                  {
-                    key: 'rn-ช',
-                    sh: 'ช' as const,
-                    label: `พยาบาล ER (ต้องการ ${activeUnit.criteria.rn['ช'].total})`,
-                    target: activeUnit.criteria.rn['ช'].total,
-                    getVal: (d: number) => dailyTotals[d].rn['ช'],
-                  },
-                  {
-                    key: 'rn-บ',
-                    sh: 'บ' as const,
-                    label: `พยาบาล ER (ต้องการ ${activeUnit.criteria.rn['บ'].total})`,
-                    target: activeUnit.criteria.rn['บ'].total,
-                    getVal: (d: number) => dailyTotals[d].rn['บ'],
-                  },
-                  {
-                    key: 'med-ด',
-                    sh: 'ด' as const,
-                    label: `Paramedic / AEMT (ต้องการ ${activeUnit.criteria.paramedicAemt['ด']})`,
-                    target: activeUnit.criteria.paramedicAemt['ด'],
-                    getVal: (d: number) => dailyTotals[d].medic['ด'],
-                  },
-                  {
-                    key: 'med-ช',
-                    sh: 'ช' as const,
-                    label: `Paramedic / AEMT (ต้องการ ${activeUnit.criteria.paramedicAemt['ช']})`,
-                    target: activeUnit.criteria.paramedicAemt['ช'],
-                    getVal: (d: number) => dailyTotals[d].medic['ช'],
-                  },
-                  {
-                    key: 'med-บ',
-                    sh: 'บ' as const,
-                    label: `Paramedic / AEMT (ต้องการ ${activeUnit.criteria.paramedicAemt['บ']})`,
-                    target: activeUnit.criteria.paramedicAemt['บ'],
-                    getVal: (d: number) => dailyTotals[d].medic['บ'],
-                  },
-                  {
-                    key: 'na-ด',
-                    sh: 'ด' as const,
-                    label: `ผู้ช่วยเหลือคนไข้ (ต้องการ ${activeUnit.criteria.na['ด']})`,
-                    target: activeUnit.criteria.na['ด'],
-                    getVal: (d: number) => dailyTotals[d].na['ด'],
-                  },
-                  {
-                    key: 'na-ช',
-                    sh: 'ช' as const,
-                    label: `ผู้ช่วยเหลือคนไข้ (ต้องการ ${activeUnit.criteria.na['ช']})`,
-                    target: activeUnit.criteria.na['ช'],
-                    getVal: (d: number) => dailyTotals[d].na['ช'],
-                  },
-                  {
-                    key: 'na-บ',
-                    sh: 'บ' as const,
-                    label: `ผู้ช่วยเหลือคนไข้ (ต้องการ ${activeUnit.criteria.na['บ']})`,
-                    target: activeUnit.criteria.na['บ'],
-                    getVal: (d: number) => dailyTotals[d].na['บ'],
-                  },
-                ]
-              ).map((fRow) => {
-                const badgeBg =
-                  fRow.sh === 'ด'
-                    ? 'bg-blue-600 text-white'
-                    : fRow.sh === 'ช'
-                    ? 'bg-amber-400 text-amber-950'
-                    : 'bg-orange-500 text-white';
-                return (
-                  <tr key={fRow.key}>
-                    <td className="sticky left-0 z-30 border-r border-b border-slate-200 bg-slate-100 px-3 py-1 text-[11px] font-medium text-slate-700 dark:border-slate-800 dark:bg-[#0B1221] dark:text-slate-300">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-[10px] font-semibold ${badgeBg}`}
-                        >
-                          {fRow.sh}
-                        </span>
-                        <span className="truncate">{fRow.label}</span>
-                      </div>
-                    </td>
-                    {daysArray.map((day) => {
-                      const val = fRow.getVal(day);
-                      const isShort = val < fRow.target;
-                      return (
-                        <td
-                          key={day}
-                          className={`border-r border-b border-slate-200/70 px-1 py-1 text-center font-mono text-[11px] font-semibold tabular-nums dark:border-slate-800/70 ${
-                            isShort
-                              ? 'bg-red-50 text-red-600 dark:bg-red-950/45 dark:text-red-400'
-                              : 'text-emerald-700 dark:text-emerald-400'
-                          }`}
-                        >
-                          {val}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
+              {(['ด', 'ช', 'บ'] as const)
+                .filter(() => groupFilter === 'ALL' || groupFilter === 'RN')
+                .map((sh) => {
+                  const badgeBg =
+                    sh === 'ด'
+                      ? 'bg-blue-600 text-white'
+                      : sh === 'ช'
+                      ? 'bg-amber-400 text-amber-950'
+                      : 'bg-orange-500 text-white';
+                  const target = safeCriteria.rn[sh].total;
+                  return (
+                    <tr key={`rn-${sh}`}>
+                      <td className="sticky left-0 z-30 border-r border-b border-slate-200 bg-slate-100 px-3 py-1 text-[11px] font-medium text-slate-700 dark:border-slate-800 dark:bg-[#0B1221] dark:text-slate-300">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-[10px] font-semibold ${badgeBg}`}
+                          >
+                            {sh}
+                          </span>
+                          <span className="truncate">{`พยาบาล ER (ต้องการ ${target})`}</span>
+                        </div>
+                      </td>
+                      {daysArray.map((day) => {
+                        const val = dailyTotals[day].rn[sh];
+                        const isShort = val < target;
+                        return (
+                          <td
+                            key={day}
+                            className={`border-r border-b border-slate-200/70 px-1 py-1 text-center font-mono text-[11px] font-semibold tabular-nums dark:border-slate-800/70 ${
+                              isShort
+                                ? 'bg-red-50 text-red-600 dark:bg-red-950/45 dark:text-red-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {val}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              {(['ด', 'ช', 'บ'] as const)
+                .filter(
+                  () =>
+                    groupFilter === 'ALL' ||
+                    groupFilter === 'Paramedic' ||
+                    groupFilter === 'AEMT' ||
+                    groupFilter === 'EMT'
+                )
+                .map((sh) => {
+                  const badgeBg =
+                    sh === 'ด'
+                      ? 'bg-blue-600 text-white'
+                      : sh === 'ช'
+                      ? 'bg-amber-400 text-amber-950'
+                      : 'bg-orange-500 text-white';
+                  const tP = safeCriteria.paramedic[sh];
+                  const tA = safeCriteria.aemt[sh];
+                  const tE = safeCriteria.emt[sh];
+                  const isSingleRole =
+                    groupFilter === 'Paramedic' || groupFilter === 'AEMT' || groupFilter === 'EMT';
+                  const singleLabel =
+                    groupFilter === 'Paramedic'
+                      ? `Paramedic (ต้องการ ${tP})`
+                      : groupFilter === 'AEMT'
+                      ? `AEMT (ต้องการ ${tA})`
+                      : `EMT (ต้องการ ${tE})`;
+                  return (
+                    <tr key={`support-med-${sh}`}>
+                      <td className="sticky left-0 z-30 border-r border-b border-slate-200 bg-slate-100 px-3 py-1 text-[11px] font-medium text-slate-700 dark:border-slate-800 dark:bg-[#0B1221] dark:text-slate-300">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-[10px] font-semibold ${badgeBg}`}
+                          >
+                            {sh}
+                          </span>
+                          <span className="truncate">
+                            {isSingleRole ? singleLabel : `Para·AEMT·EMT (${tP}·${tA}·${tE})`}
+                          </span>
+                        </div>
+                      </td>
+                      {daysArray.map((day) => {
+                        const dTot = dailyTotals[day];
+                        const pVal = dTot?.paramedic[sh] ?? 0;
+                        const aVal = dTot?.aemt[sh] ?? 0;
+                        const eVal = dTot?.emt[sh] ?? 0;
+                        const singleVal =
+                          groupFilter === 'Paramedic'
+                            ? pVal
+                            : groupFilter === 'AEMT'
+                            ? aVal
+                            : eVal;
+                        const singleTarget =
+                          groupFilter === 'Paramedic' ? tP : groupFilter === 'AEMT' ? tA : tE;
+                        const isShort = isSingleRole
+                          ? singleVal < singleTarget
+                          : pVal < tP || aVal < tA || eVal < tE;
+                        return (
+                          <td
+                            key={day}
+                            title={`วันที่ ${day} ${SHIFT_TIME_DEFINITIONS[sh].label}: Paramedic ${pVal}/${tP} · AEMT ${aVal}/${tA} · EMT ${eVal}/${tE}`}
+                            className={`border-r border-b border-slate-200/70 px-0.5 py-1 text-center font-mono ${
+                              isSingleRole ? 'text-[11px]' : 'text-[9.5px]'
+                            } font-semibold tabular-nums dark:border-slate-800/70 ${
+                              isShort
+                                ? 'bg-red-50 text-red-600 dark:bg-red-950/45 dark:text-red-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {isSingleRole ? singleVal : `${pVal}·${aVal}·${eVal}`}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              {(['ด', 'ช', 'บ'] as const)
+                .filter(() => groupFilter === 'ALL' || groupFilter === 'NA')
+                .map((sh) => {
+                  const badgeBg =
+                    sh === 'ด'
+                      ? 'bg-blue-600 text-white'
+                      : sh === 'ช'
+                      ? 'bg-amber-400 text-amber-950'
+                      : 'bg-orange-500 text-white';
+                  const target = safeCriteria.na[sh];
+                  return (
+                    <tr key={`na-${sh}`}>
+                      <td className="sticky left-0 z-30 border-r border-b border-slate-200 bg-slate-100 px-3 py-1 text-[11px] font-medium text-slate-700 dark:border-slate-800 dark:bg-[#0B1221] dark:text-slate-300">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] text-[10px] font-semibold ${badgeBg}`}
+                          >
+                            {sh}
+                          </span>
+                          <span className="truncate">{`ผู้ช่วยเหลือคนไข้ (ต้องการ ${target})`}</span>
+                        </div>
+                      </td>
+                      {daysArray.map((day) => {
+                        const val = dailyTotals[day].na[sh];
+                        const isShort = val < target;
+                        return (
+                          <td
+                            key={day}
+                            className={`border-r border-b border-slate-200/70 px-1 py-1 text-center font-mono text-[11px] font-semibold tabular-nums dark:border-slate-800/70 ${
+                              isShort
+                                ? 'bg-red-50 text-red-600 dark:bg-red-950/45 dark:text-red-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {val}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
               {(['ด', 'ช', 'บ'] as const).map((sh) => {
                 const badgeBg =
                   sh === 'ด'

@@ -63,10 +63,10 @@ function getProfessionGroup(profession: Profession): {
       shortRole: (m) => (m.regCode ? `RN (${m.regCode})` : 'RN'),
     };
   }
-  if (profession === 'Paramedic' || profession === 'AEMT') {
+  if (profession === 'Paramedic' || profession === 'AEMT' || profession === 'EMT') {
     return {
       key: 'MEDIC',
-      title: 'นักปฏิบัติการฉุกเฉินการแพทย์ (Paramedic / AEMT)',
+      title: 'นักปฏิบัติการฉุกเฉินการแพทย์ (Paramedic / AEMT / EMT)',
       shortRole: (m) => m.profession,
     };
   }
@@ -153,7 +153,11 @@ export const ErNoticeRosterPdfModal: React.FC<ErNoticeRosterPdfModalProps> = ({
     const filtered = activeStaff.filter((s) => {
       if (professionScope === 'RN') return s.profession === 'RN';
       if (professionScope === 'MEDIC') {
-        return s.profession === 'Paramedic' || s.profession === 'AEMT';
+        return (
+          s.profession === 'Paramedic' ||
+          s.profession === 'AEMT' ||
+          s.profession === 'EMT'
+        );
       }
       if (professionScope === 'NA') return s.profession === 'NA';
       return true;
@@ -161,7 +165,10 @@ export const ErNoticeRosterPdfModal: React.FC<ErNoticeRosterPdfModalProps> = ({
 
     const rns = filtered.filter((s) => s.profession === 'RN');
     const medics = filtered.filter(
-      (s) => s.profession === 'Paramedic' || s.profession === 'AEMT'
+      (s) =>
+        s.profession === 'Paramedic' ||
+        s.profession === 'AEMT' ||
+        s.profession === 'EMT'
     );
     const nas = filtered.filter((s) => s.profession === 'NA');
     return [...rns, ...medics, ...nas];
@@ -1056,7 +1063,7 @@ export const ErNoticeRosterPdfModal: React.FC<ErNoticeRosterPdfModalProps> = ({
                   [
                     ['ALL', 'ทั้งหมด'],
                     ['RN', 'พยาบาล (RN)'],
-                    ['MEDIC', 'Paramedic/AEMT'],
+                    ['MEDIC', 'Para/AEMT/EMT'],
                     ['NA', 'NA'],
                   ] as const
                 ).map(([key, label]) => (

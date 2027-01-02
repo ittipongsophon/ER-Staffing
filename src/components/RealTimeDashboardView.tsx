@@ -40,6 +40,7 @@ import {
   isExcludedFromERService,
   isLeaveCode,
   isServiceStaff,
+  normalizeShiftCriteria,
   THAI_MONTHS,
 } from '../utils/optimizer';
 import { buildAuthHeaders } from '../utils/rbac';
@@ -238,6 +239,7 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
       }
       if (m.profession === 'Paramedic') map.critical.push(m);
       else if (m.profession === 'AEMT') map.semi_critical.push(m);
+      else if (m.profession === 'EMT') map.urgent.push(m);
       else if (idx % 2 === 0) map.observation.push(m);
       else map.urgent.push(m);
     });
@@ -259,6 +261,8 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
     [onDutyStaff]
   );
 
+  const safeCriteria = useMemo(() => normalizeShiftCriteria(criteria), [criteria]);
+
   // Per-shift actual staffing vs. minimum safety threshold (เช้า / บ่าย / ดึก)
   const shiftSafetySummary = useMemo(() => {
     const defs: Array<{
@@ -277,43 +281,60 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
         getShiftsInCode(activeMonth.schedule[s.id]?.[selectedDay]?.code).includes(def.code)
       );
       const actualRN = members.filter((s) => s.profession === 'RN').length;
-      const actualParaAemt = members.filter(
-        (s) => s.profession === 'Paramedic' || s.profession === 'AEMT'
-      ).length;
+      const actualParamedic = members.filter((s) => s.profession === 'Paramedic').length;
+      const actualAEMT = members.filter((s) => s.profession === 'AEMT').length;
+      const actualEMT = members.filter((s) => s.profession === 'EMT').length;
       const actualNA = members.filter((s) => s.profession === 'NA').length;
       const actualExperts = members.filter(
         (s) => s.profession === 'RN' && getBennerFromYears(s.experienceYears) === 'Expert'
       ).length;
       const actualTotal = members.length;
 
-      const minRN = criteria.rn[def.code].total;
-      const minParaAemt = criteria.paramedicAemt[def.code];
-      const minNA = criteria.na[def.code];
-      const minTotal = minRN + minParaAemt + minNA;
+      const minRN = safeCriteria.rn[def.code].total;
+      const minParamedic = safeCriteria.paramedic[def.code];
+      const minAEMT = safeCriteria.aemt[def.code];
+      const minEMT = safeCriteria.emt[def.code];
+      const minNA = safeCriteria.na[def.code];
+      const minTotal = minRN + minParamedic + minAEMT + minEMT + minNA;
 
       const rnDeficit = Math.max(0, minRN - actualRN);
+      const paramedicDeficit = Math.max(0, minParamedic - actualParamedic);
+      const aemtDeficit = Math.max(0, minAEMT - actualAEMT);
+      const emtDeficit = Math.max(0, minEMT - actualEMT);
       const totalDeficit = Math.max(0, minTotal - actualTotal);
-      const isBelowSafety = rnDeficit > 0 || totalDeficit > 0;
+      const isBelowSafety =
+        rnDeficit > 0 ||
+        paramedicDeficit > 0 ||
+        aemtDeficit > 0 ||
+        emtDeficit > 0 ||
+        totalDeficit > 0;
       const rnRatioPct = minRN > 0 ? Math.min(100, Math.round((actualRN / minRN) * 100)) : 100;
 
       return {
         ...def,
         actualRN,
-        actualParaAemt,
+        actualParamedic,
+        actualAEMT,
+        actualEMT,
         actualNA,
         actualExperts,
         actualTotal,
         minRN,
-        minParaAemt,
+        minParamedic,
+        minAEMT,
+        minEMT,
         minNA,
         minTotal,
         rnDeficit,
+        paramedicDeficit,
+        aemtDeficit,
+        emtDeficit,
         totalDeficit,
         isBelowSafety,
         rnRatioPct,
       };
     });
-  }, [activeStaff, activeMonth.schedule, selectedDay, criteria]);
+  }, [activeStaff, activeMonth.schedule, selectedDay, safeCriteria]);
 
   const understaffedShifts = useMemo(
     () => shiftSafetySummary.filter((s) => s.isBelowSafety),
@@ -327,37 +348,33 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
 
   const updateShiftSafetyThreshold = (
     shiftCode: 'ช' | 'บ' | 'ด',
-    field: 'rn' | 'paramedicAemt' | 'na',
+    field: 'rn' | 'paramedic' | 'aemt' | 'emt' | 'na',
     nextVal: number
   ) => {
     const safeVal = Math.max(0, Math.min(30, nextVal));
     if (field === 'rn') {
-      onUpdateCriteria({
-        ...criteria,
-        rn: {
-          ...criteria.rn,
-          [shiftCode]: {
-            ...criteria.rn[shiftCode],
-            total: safeVal,
+      onUpdateCriteria(
+        normalizeShiftCriteria({
+          ...safeCriteria,
+          rn: {
+            ...safeCriteria.rn,
+            [shiftCode]: {
+              ...safeCriteria.rn[shiftCode],
+              total: safeVal,
+            },
           },
-        },
-      });
-    } else if (field === 'paramedicAemt') {
-      onUpdateCriteria({
-        ...criteria,
-        paramedicAemt: {
-          ...criteria.paramedicAemt,
-          [shiftCode]: safeVal,
-        },
-      });
+        })
+      );
     } else {
-      onUpdateCriteria({
-        ...criteria,
-        na: {
-          ...criteria.na,
-          [shiftCode]: safeVal,
-        },
-      });
+      onUpdateCriteria(
+        normalizeShiftCriteria({
+          ...safeCriteria,
+          [field]: {
+            ...safeCriteria[field],
+            [shiftCode]: safeVal,
+          },
+        })
+      );
     }
   };
 
@@ -821,9 +838,9 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
                   <div className="mb-2 font-semibold text-slate-900 dark:text-slate-100">
                     {sh.name} ({sh.timeRange})
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-5 gap-1.5">
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">RN ขั้นต่ำ</span>
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400">RN</span>
                       <input
                         type="number"
                         min={0}
@@ -832,28 +849,50 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
                         onChange={(e) =>
                           updateShiftSafetyThreshold(sh.code, 'rn', Number(e.target.value))
                         }
-                        className="mt-1 h-8 w-full rounded-md border border-slate-200 bg-slate-50 px-2 font-mono text-xs font-semibold tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        className="mt-1 h-8 w-full rounded-md border border-slate-200 bg-slate-50 px-1.5 font-mono text-xs font-semibold tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Para/AEMT</span>
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400">Para</span>
                       <input
                         type="number"
                         min={0}
-                        max={20}
-                        value={sh.minParaAemt}
+                        max={15}
+                        value={sh.minParamedic}
                         onChange={(e) =>
-                          updateShiftSafetyThreshold(
-                            sh.code,
-                            'paramedicAemt',
-                            Number(e.target.value)
-                          )
+                          updateShiftSafetyThreshold(sh.code, 'paramedic', Number(e.target.value))
                         }
-                        className="mt-1 h-8 w-full rounded-md border border-slate-200 bg-slate-50 px-2 font-mono text-xs font-semibold tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        className="mt-1 h-8 w-full rounded-md border border-slate-200 bg-slate-50 px-1.5 font-mono text-xs font-semibold tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                       />
                     </label>
                     <label className="block">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">NA ขั้นต่ำ</span>
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400">AEMT</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={15}
+                        value={sh.minAEMT}
+                        onChange={(e) =>
+                          updateShiftSafetyThreshold(sh.code, 'aemt', Number(e.target.value))
+                        }
+                        className="mt-1 h-8 w-full rounded-md border border-slate-200 bg-slate-50 px-1.5 font-mono text-xs font-semibold tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400">EMT</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={15}
+                        value={sh.minEMT}
+                        onChange={(e) =>
+                          updateShiftSafetyThreshold(sh.code, 'emt', Number(e.target.value))
+                        }
+                        className="mt-1 h-8 w-full rounded-md border border-slate-200 bg-slate-50 px-1.5 font-mono text-xs font-semibold tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400">NA</span>
                       <input
                         type="number"
                         min={0}
@@ -862,7 +901,7 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
                         onChange={(e) =>
                           updateShiftSafetyThreshold(sh.code, 'na', Number(e.target.value))
                         }
-                        className="mt-1 h-8 w-full rounded-md border border-slate-200 bg-slate-50 px-2 font-mono text-xs font-semibold tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                        className="mt-1 h-8 w-full rounded-md border border-slate-200 bg-slate-50 px-1.5 font-mono text-xs font-semibold tabular-nums text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                       />
                     </label>
                   </div>
@@ -966,9 +1005,9 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
                   </div>
 
                   {/* Profession Breakdown */}
-                  <div className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-200/70 pt-2.5 text-[11px] tabular-nums dark:border-slate-800">
+                  <div className="mt-3 grid grid-cols-5 gap-1.5 border-t border-slate-200/70 pt-2.5 text-[11px] tabular-nums dark:border-slate-800">
                     <div>
-                      <div className="text-slate-500 dark:text-slate-400">RN (Expert)</div>
+                      <div className="text-slate-500 dark:text-slate-400">RN (Exp)</div>
                       <div
                         className={`font-mono font-semibold ${
                           sh.rnDeficit > 0
@@ -980,15 +1019,39 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
                       </div>
                     </div>
                     <div>
-                      <div className="text-slate-500 dark:text-slate-400">Para / AEMT</div>
+                      <div className="text-slate-500 dark:text-slate-400">Para</div>
                       <div
                         className={`font-mono font-semibold ${
-                          sh.actualParaAemt < sh.minParaAemt
+                          sh.actualParamedic < sh.minParamedic
                             ? 'text-amber-600 dark:text-amber-400'
                             : 'text-slate-800 dark:text-slate-200'
                         }`}
                       >
-                        {sh.actualParaAemt}/{sh.minParaAemt}
+                        {sh.actualParamedic}/{sh.minParamedic}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500 dark:text-slate-400">AEMT</div>
+                      <div
+                        className={`font-mono font-semibold ${
+                          sh.actualAEMT < sh.minAEMT
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {sh.actualAEMT}/{sh.minAEMT}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500 dark:text-slate-400">EMT</div>
+                      <div
+                        className={`font-mono font-semibold ${
+                          sh.actualEMT < sh.minEMT
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {sh.actualEMT}/{sh.minEMT}
                       </div>
                     </div>
                     <div>
@@ -1014,9 +1077,17 @@ export const RealTimeDashboardView: React.FC<RealTimeDashboardViewProps> = ({
                         <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-600 dark:text-red-400" />
                         <span>
                           ต่ำกว่าเกณฑ์:{' '}
-                          {sh.rnDeficit > 0
-                            ? `ขาด RN ${sh.rnDeficit} คน`
-                            : `ขาดกำลังคน ${sh.totalDeficit} คน`}
+                          {[
+                            sh.rnDeficit > 0 ? `RN ${sh.actualRN}/${sh.minRN}` : '',
+                            sh.paramedicDeficit > 0
+                              ? `Para ${sh.actualParamedic}/${sh.minParamedic}`
+                              : '',
+                            sh.aemtDeficit > 0 ? `AEMT ${sh.actualAEMT}/${sh.minAEMT}` : '',
+                            sh.emtDeficit > 0 ? `EMT ${sh.actualEMT}/${sh.minEMT}` : '',
+                            sh.totalDeficit > 0 ? `รวมขาด ${sh.totalDeficit} คน` : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </span>
                       </div>
                       {canOperate && (

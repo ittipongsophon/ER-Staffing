@@ -1,4 +1,4 @@
-export type Profession = 'RN' | 'Paramedic' | 'AEMT' | 'NA';
+export type Profession = 'RN' | 'Paramedic' | 'AEMT' | 'EMT' | 'NA';
 
 export type BennerLevel =
   | 'Novice'
@@ -78,7 +78,22 @@ export interface ShiftCriteria {
     ช: TenureTierTargets;
     บ: TenureTierTargets;
   };
-  paramedicAemt: {
+  paramedic: {
+    ด: number;
+    ช: number;
+    บ: number;
+  };
+  aemt: {
+    ด: number;
+    ช: number;
+    บ: number;
+  };
+  emt: {
+    ด: number;
+    ช: number;
+    บ: number;
+  };
+  paramedicAemt?: {
     ด: number;
     ช: number;
     บ: number;

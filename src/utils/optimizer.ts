@@ -1246,6 +1246,81 @@ export function analyzeRosterOA(
   };
 }
 
+export function normalizeShiftCriteria(raw?: Partial<ShiftCriteria> | null): ShiftCriteria {
+  const safeCount = (v: unknown, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : fallback;
+
+  const legacy = raw?.paramedicAemt;
+  const fallbackPara = {
+    ด: legacy ? Math.floor(safeCount(legacy['ด'], 2) / 2) : 1,
+    ช: legacy ? Math.floor(safeCount(legacy['ช'], 4) / 2) : 2,
+    บ: legacy ? Math.floor(safeCount(legacy['บ'], 4) / 2) : 2,
+  };
+  const fallbackAemt = {
+    ด: legacy ? Math.ceil(safeCount(legacy['ด'], 2) / 2) : 1,
+    ช: legacy ? Math.ceil(safeCount(legacy['ช'], 4) / 2) : 2,
+    บ: legacy ? Math.ceil(safeCount(legacy['บ'], 4) / 2) : 2,
+  };
+
+  const paramedic = {
+    ด: safeCount(raw?.paramedic?.['ด'], fallbackPara['ด']),
+    ช: safeCount(raw?.paramedic?.['ช'], fallbackPara['ช']),
+    บ: safeCount(raw?.paramedic?.['บ'], fallbackPara['บ']),
+  };
+  const aemt = {
+    ด: safeCount(raw?.aemt?.['ด'], fallbackAemt['ด']),
+    ช: safeCount(raw?.aemt?.['ช'], fallbackAemt['ช']),
+    บ: safeCount(raw?.aemt?.['บ'], fallbackAemt['บ']),
+  };
+  const emt = {
+    ด: safeCount(raw?.emt?.['ด'], 0),
+    ช: safeCount(raw?.emt?.['ช'], 0),
+    บ: safeCount(raw?.emt?.['บ'], 0),
+  };
+
+  const defaultRn = {
+    ด: { total: 6, y0_1: 1, y1_3: 1, y3_5: 1, y5_10: 1, y10_plus: 2 },
+    ช: { total: 16, y0_1: 4, y1_3: 2, y3_5: 2, y5_10: 2, y10_plus: 6 },
+    บ: { total: 16, y0_1: 4, y1_3: 1, y3_5: 3, y5_10: 3, y10_plus: 5 },
+  };
+  const defaultOther = {
+    ด: { ems: 1, call1669: 1, service: 2, registry: 0 },
+    ช: { ems: 2, call1669: 2, service: 3, registry: 1 },
+    บ: { ems: 2, call1669: 2, service: 3, registry: 1 },
+  };
+
+  return {
+    rn: {
+      ด: { ...defaultRn['ด'], ...(raw?.rn?.['ด'] || {}) },
+      ช: { ...defaultRn['ช'], ...(raw?.rn?.['ช'] || {}) },
+      บ: { ...defaultRn['บ'], ...(raw?.rn?.['บ'] || {}) },
+    },
+    paramedic,
+    aemt,
+    emt,
+    paramedicAemt: {
+      ด: paramedic['ด'] + aemt['ด'] + emt['ด'],
+      ช: paramedic['ช'] + aemt['ช'] + emt['ช'],
+      บ: paramedic['บ'] + aemt['บ'] + emt['บ'],
+    },
+    na: {
+      ด: safeCount(raw?.na?.['ด'], 2),
+      ช: safeCount(raw?.na?.['ช'], 4),
+      บ: safeCount(raw?.na?.['บ'], 4),
+    },
+    otherTasks: {
+      ด: { ...defaultOther['ด'], ...(raw?.otherTasks?.['ด'] || {}) },
+      ช: { ...defaultOther['ช'], ...(raw?.otherTasks?.['ช'] || {}) },
+      บ: { ...defaultOther['บ'], ...(raw?.otherTasks?.['บ'] || {}) },
+    },
+    maxShiftsPerPerson:
+      raw?.maxShiftsPerPerson === undefined ? null : raw.maxShiftsPerPerson,
+    minShiftsPerPerson:
+      raw?.minShiftsPerPerson === undefined ? null : raw.minShiftsPerPerson,
+    maxConsecutive: safeCount(raw?.maxConsecutive, 6) || 6,
+  };
+}
+
 /**
  * Real Constraint-Aware Genetic/Greedy Optimization Engine ("จัดที่เหลือ")
  * Fills remaining empty shifts while respecting Hard Constraints, Senior-covers-Junior Tenure Tiers,
@@ -1257,7 +1332,7 @@ export function autoFillRemainingShifts(
   daysInMonth: number,
   yearBE: number,
   monthIndex: number,
-  criteria: ShiftCriteria,
+  rawCriteria: ShiftCriteria,
   approvedRequests: ShiftRequest[] = []
 ): {
   schedule: MonthSchedule;
@@ -1265,6 +1340,7 @@ export function autoFillRemainingShifts(
   fixedConflicts: number;
   skippedEditorShiftsCount: number;
 } {
+  const criteria = normalizeShiftCriteria(rawCriteria);
   // Deep clone schedule & record which (day, shift) slots were already arranged by the editor
   const next: MonthSchedule = {};
   const editorArrangedShifts = new Set<string>();
@@ -1421,9 +1497,9 @@ export function autoFillRemainingShifts(
   let skippedEditorShiftsCount = 0;
 
   const rns = activeStaff.filter((s) => s.profession === 'RN');
-  const medics = activeStaff.filter(
-    (s) => s.profession === 'Paramedic' || s.profession === 'AEMT'
-  );
+  const paramedics = activeStaff.filter((s) => s.profession === 'Paramedic');
+  const aemts = activeStaff.filter((s) => s.profession === 'AEMT');
+  const emts = activeStaff.filter((s) => s.profession === 'EMT');
   const nas = activeStaff.filter((s) => s.profession === 'NA');
 
   // Helper to assign one staff from pool matching minYears
@@ -1493,45 +1569,50 @@ export function autoFillRemainingShifts(
         }
       }
 
-      // 2. Paramedic / AEMT with EMS & 1669 duties — strictly for eligible staff
-      const medicTarget = criteria.paramedicAemt[shift];
+      // 2. Separate targets for Paramedic, AEMT, and EMT with EMS & 1669 duties — strictly for eligible staff
       const emsNeed = criteria.otherTasks[shift].ems;
       const c1669Need = criteria.otherTasks[shift].call1669;
-      let currentMedics = medics.filter((s) =>
-        getShiftsInCode(next[s.id]?.[d]?.code).includes(shift)
-      );
-      let safetyM = 0;
-      while (currentMedics.length < medicTarget && safetyM < 20) {
-        safetyM++;
-        const currentEms = activeStaff.filter(
-          (s) =>
-            getShiftsInCode(next[s.id]?.[d]?.code).includes(shift) &&
-            next[s.id]?.[d]?.duty === 'EMS' &&
-            canPerformEMS(s)
-        ).length;
-        const current1669 = activeStaff.filter(
-          (s) =>
-            getShiftsInCode(next[s.id]?.[d]?.code).includes(shift) &&
-            next[s.id]?.[d]?.duty === '1669' &&
-            canPerform1669(s)
-        ).length;
-
-        let ok = false;
-        if (currentEms < emsNeed) {
-          ok = pickAndAssign(medics.filter(canPerformEMS), d, shift, 0, 'EMS');
-          if (!ok) ok = pickAndAssign(medics, d, shift, 0, '');
-        } else if (current1669 < c1669Need) {
-          ok = pickAndAssign(medics.filter(canPerform1669), d, shift, 0, '1669');
-          if (!ok) ok = pickAndAssign(medics, d, shift, 0, '');
-        } else {
-          ok = pickAndAssign(medics, d, shift, 0, '');
-        }
-
-        if (!ok) break;
-        currentMedics = medics.filter((s) =>
+      const fillMedicPool = (pool: StaffMember[], targetCount: number) => {
+        let currentGroup = pool.filter((s) =>
           getShiftsInCode(next[s.id]?.[d]?.code).includes(shift)
         );
-      }
+        let safetyPool = 0;
+        while (currentGroup.length < targetCount && safetyPool < 20) {
+          safetyPool++;
+          const currentEms = activeStaff.filter(
+            (s) =>
+              getShiftsInCode(next[s.id]?.[d]?.code).includes(shift) &&
+              next[s.id]?.[d]?.duty === 'EMS' &&
+              canPerformEMS(s)
+          ).length;
+          const current1669 = activeStaff.filter(
+            (s) =>
+              getShiftsInCode(next[s.id]?.[d]?.code).includes(shift) &&
+              next[s.id]?.[d]?.duty === '1669' &&
+              canPerform1669(s)
+          ).length;
+
+          let ok = false;
+          if (currentEms < emsNeed) {
+            ok = pickAndAssign(pool.filter(canPerformEMS), d, shift, 0, 'EMS');
+            if (!ok) ok = pickAndAssign(pool, d, shift, 0, '');
+          } else if (current1669 < c1669Need) {
+            ok = pickAndAssign(pool.filter(canPerform1669), d, shift, 0, '1669');
+            if (!ok) ok = pickAndAssign(pool, d, shift, 0, '');
+          } else {
+            ok = pickAndAssign(pool, d, shift, 0, '');
+          }
+
+          if (!ok) break;
+          currentGroup = pool.filter((s) =>
+            getShiftsInCode(next[s.id]?.[d]?.code).includes(shift)
+          );
+        }
+      };
+
+      fillMedicPool(paramedics, criteria.paramedic[shift]);
+      fillMedicPool(aemts, criteria.aemt[shift]);
+      fillMedicPool(emts, criteria.emt[shift]);
 
       // 3. Nurse Aides (NA) with Service (SV) & Registry (RG) duties — RG strictly for eligible staff
       const naTarget = criteria.na[shift];
@@ -1612,20 +1693,23 @@ export function autoFillRemainingShifts(
       assignRemainingEligibleDuty('EMS', emsNeed, canPerformEMS, {
         Paramedic: 0,
         AEMT: 1,
-        RN: 2,
-        NA: 3,
+        EMT: 2,
+        RN: 3,
+        NA: 4,
       });
       assignRemainingEligibleDuty('1669', c1669Need, canPerform1669, {
         AEMT: 0,
         Paramedic: 1,
-        RN: 2,
-        NA: 3,
+        EMT: 2,
+        RN: 3,
+        NA: 4,
       });
       assignRemainingEligibleDuty('RG', rgNeed, canPerformERRegistry, {
         NA: 0,
-        AEMT: 1,
-        Paramedic: 2,
-        RN: 3,
+        EMT: 1,
+        AEMT: 2,
+        Paramedic: 3,
+        RN: 4,
       });
     }
   }
@@ -1885,6 +1969,12 @@ export interface ShiftSafetyDeficit {
   shiftName: string;
   rnCount: number;
   minRN: number;
+  paramedicCount: number;
+  minParamedic: number;
+  aemtCount: number;
+  minAemt: number;
+  emtCount: number;
+  minEmt: number;
   medicCount: number;
   minMedic: number;
   naCount: number;
@@ -1898,9 +1988,10 @@ export function checkRosterMinimumSafety(
   staff: StaffMember[],
   schedule: MonthSchedule,
   daysInMonth: number,
-  criteria: ShiftCriteria,
+  rawCriteria: ShiftCriteria,
   changedDays?: number[]
 ): ShiftSafetyDeficit[] {
+  const criteria = normalizeShiftCriteria(rawCriteria);
   const activeStaff = staff.filter((s) => isServiceStaff(s));
   const changedSet = new Set(changedDays || []);
   const shiftDefs: Array<{ code: 'ช' | 'บ' | 'ด'; name: string }> = [
@@ -1913,10 +2004,13 @@ export function checkRosterMinimumSafety(
 
   for (let d = 1; d <= daysInMonth; d++) {
     let dayHasAnyShift = false;
-    const counts: Record<'ช' | 'บ' | 'ด', { rn: number; medic: number; na: number }> = {
-      ช: { rn: 0, medic: 0, na: 0 },
-      บ: { rn: 0, medic: 0, na: 0 },
-      ด: { rn: 0, medic: 0, na: 0 },
+    const counts: Record<
+      'ช' | 'บ' | 'ด',
+      { rn: number; paramedic: number; aemt: number; emt: number; na: number }
+    > = {
+      ช: { rn: 0, paramedic: 0, aemt: 0, emt: 0, na: 0 },
+      บ: { rn: 0, paramedic: 0, aemt: 0, emt: 0, na: 0 },
+      ด: { rn: 0, paramedic: 0, aemt: 0, emt: 0, na: 0 },
     };
 
     for (const s of activeStaff) {
@@ -1924,7 +2018,9 @@ export function checkRosterMinimumSafety(
       if (shifts.length > 0) dayHasAnyShift = true;
       for (const sh of shifts) {
         if (s.profession === 'RN') counts[sh].rn++;
-        else if (s.profession === 'Paramedic' || s.profession === 'AEMT') counts[sh].medic++;
+        else if (s.profession === 'Paramedic') counts[sh].paramedic++;
+        else if (s.profession === 'AEMT') counts[sh].aemt++;
+        else if (s.profession === 'EMT') counts[sh].emt++;
         else counts[sh].na++;
       }
     }
@@ -1936,14 +2032,20 @@ export function checkRosterMinimumSafety(
     for (const { code, name } of shiftDefs) {
       const c = counts[code];
       const minRN = criteria.rn[code].total;
-      const minMedic = criteria.paramedicAemt[code];
+      const minParamedic = criteria.paramedic[code];
+      const minAemt = criteria.aemt[code];
+      const minEmt = criteria.emt[code];
+      const minMedic = minParamedic + minAemt + minEmt;
+      const medicCount = c.paramedic + c.aemt + c.emt;
       const minNA = criteria.na[code];
       const minTotal = minRN + minMedic + minNA;
-      const totalCount = c.rn + c.medic + c.na;
+      const totalCount = c.rn + medicCount + c.na;
 
       const reasons: string[] = [];
       if (c.rn < minRN) reasons.push(`RN ${c.rn}/${minRN}`);
-      if (c.medic < minMedic) reasons.push(`Para/AEMT ${c.medic}/${minMedic}`);
+      if (c.paramedic < minParamedic) reasons.push(`Paramedic ${c.paramedic}/${minParamedic}`);
+      if (c.aemt < minAemt) reasons.push(`AEMT ${c.aemt}/${minAemt}`);
+      if (c.emt < minEmt) reasons.push(`EMT ${c.emt}/${minEmt}`);
       if (c.na < minNA) reasons.push(`NA ${c.na}/${minNA}`);
 
       if (reasons.length > 0) {
@@ -1953,7 +2055,13 @@ export function checkRosterMinimumSafety(
           shiftName: name,
           rnCount: c.rn,
           minRN,
-          medicCount: c.medic,
+          paramedicCount: c.paramedic,
+          minParamedic,
+          aemtCount: c.aemt,
+          minAemt,
+          emtCount: c.emt,
+          minEmt,
+          medicCount,
           minMedic,
           naCount: c.na,
           minNA,

@@ -361,7 +361,7 @@
         },
         "criteria": {
           "type": "object",
-          "description": "Native Firestore Map of shift staffing criteria."
+          "description": "Native Firestore Map of shift staffing criteria including rn tenure tiers, separate paramedic, aemt, and emt per-shift targets, na targets, otherTasks, and consecutive shift limits."
         },
         "updatedByUid": {
           "type": "string",

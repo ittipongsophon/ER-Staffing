@@ -171,7 +171,11 @@ export const ReimbursementExportModal: React.FC<ReimbursementExportModalProps> =
     return activeStaff.filter((s) => {
       if (professionScope === 'RN') return s.profession === 'RN';
       if (professionScope === 'MEDIC') {
-        return s.profession === 'Paramedic' || s.profession === 'AEMT';
+        return (
+          s.profession === 'Paramedic' ||
+          s.profession === 'AEMT' ||
+          s.profession === 'EMT'
+        );
       }
       if (professionScope === 'NA') return s.profession === 'NA';
       return true;
@@ -351,11 +355,11 @@ export const ReimbursementExportModal: React.FC<ReimbursementExportModalProps> =
 
   const scopeLabel =
     professionScope === 'ALL'
-      ? 'ทุกวิชาชีพ (RN, Paramedic, AEMT, NA)'
+      ? 'ทุกวิชาชีพ (RN, Paramedic, AEMT, EMT, NA)'
       : professionScope === 'RN'
       ? 'เฉพาะพยาบาลวิชาชีพ (RN)'
       : professionScope === 'MEDIC'
-      ? 'เฉพาะ Paramedic / AEMT'
+      ? 'เฉพาะ Paramedic / AEMT / EMT'
       : 'เฉพาะผู้ช่วยเหลือคนไข้ (NA)';
 
   const handleAddSubstitutionEntry = (e: React.FormEvent) => {
@@ -1584,7 +1588,7 @@ export const ReimbursementExportModal: React.FC<ReimbursementExportModalProps> =
                 [
                   ['ALL', 'ทั้งหมด'],
                   ['RN', 'RN'],
-                  ['MEDIC', 'Paramedic/AEMT'],
+                  ['MEDIC', 'Para/AEMT/EMT'],
                   ['NA', 'NA'],
                 ] as const
               ).map(([key, label]) => (

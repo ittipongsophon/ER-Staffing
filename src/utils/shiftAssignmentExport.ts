@@ -231,6 +231,7 @@ export function assignDefaultZoneForMember(
   }
   if (member.profession === 'Paramedic') return 'critical';
   if (member.profession === 'AEMT') return 'semi_critical';
+  if (member.profession === 'EMT') return 'urgent';
   return otherIndex % 2 === 0 ? 'observation' : 'urgent';
 }
 
@@ -308,9 +309,9 @@ export function buildShiftAssignmentSheet(params: {
     };
   });
 
-  // Sort cleanly: In-Charge first -> RN -> Paramedic/AEMT -> NA
+  // Sort cleanly: In-Charge first -> RN -> Paramedic/AEMT/EMT -> NA
   const profWeight = (p: StaffMember['profession']): number =>
-    p === 'RN' ? 0 : p === 'Paramedic' ? 1 : p === 'AEMT' ? 2 : 3;
+    p === 'RN' ? 0 : p === 'Paramedic' ? 1 : p === 'AEMT' ? 2 : p === 'EMT' ? 3 : 4;
 
   rows.sort((a, b) => {
     if (a.isInCharge !== b.isInCharge) return a.isInCharge ? -1 : 1;
@@ -373,7 +374,12 @@ export function buildShiftAssignmentSheet(params: {
     counts: {
       total: rows.length,
       rn: rows.filter((r) => r.member.profession === 'RN').length,
-      medic: rows.filter((r) => r.member.profession === 'Paramedic' || r.member.profession === 'AEMT').length,
+      medic: rows.filter(
+        (r) =>
+          r.member.profession === 'Paramedic' ||
+          r.member.profession === 'AEMT' ||
+          r.member.profession === 'EMT'
+      ).length,
       na: rows.filter((r) => r.member.profession === 'NA').length,
       aclsCount: rows.filter((r) => r.member.skills.includes('ACLS')).length,
       ems: dutyMembers.EMS.length,

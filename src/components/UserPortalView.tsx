@@ -71,6 +71,7 @@ import {
   isFixedClerkWardStaff,
   isLeaveCode,
   isWeekend,
+  normalizeShiftCriteria,
   parseMonthKey,
   type RequestPolicyViolation,
   SHIFT_TIME_DEFINITIONS,
@@ -874,9 +875,25 @@ export const UserPortalView: React.FC<UserPortalViewProps> = ({
       const shs = getShiftsInCode(activeMonth.schedule[s.id]?.[day]?.code);
       for (const sh of shs) counts[sh]++;
     }
-    const targetCh = criteria.rn.ช.total + criteria.paramedicAemt.ช + criteria.na.ช;
-    const targetB = criteria.rn.บ.total + criteria.paramedicAemt.บ + criteria.na.บ;
-    const targetD = criteria.rn.ด.total + criteria.paramedicAemt.ด + criteria.na.ด;
+    const safeCriteria = normalizeShiftCriteria(criteria);
+    const targetCh =
+      safeCriteria.rn.ช.total +
+      safeCriteria.paramedic.ช +
+      safeCriteria.aemt.ช +
+      safeCriteria.emt.ช +
+      safeCriteria.na.ช;
+    const targetB =
+      safeCriteria.rn.บ.total +
+      safeCriteria.paramedic.บ +
+      safeCriteria.aemt.บ +
+      safeCriteria.emt.บ +
+      safeCriteria.na.บ;
+    const targetD =
+      safeCriteria.rn.ด.total +
+      safeCriteria.paramedic.ด +
+      safeCriteria.aemt.ด +
+      safeCriteria.emt.ด +
+      safeCriteria.na.ด;
     return { counts, targets: { ช: targetCh, บ: targetB, ด: targetD } };
   };
 

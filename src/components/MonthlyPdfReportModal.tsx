@@ -96,6 +96,7 @@ function getProfessionDisplay(member: StaffMember): string {
   }
   if (member.profession === 'Paramedic') return 'Paramedic';
   if (member.profession === 'AEMT') return 'AEMT';
+  if (member.profession === 'EMT') return 'EMT';
   return 'ผู้ช่วยเหลือคนไข้ (NA)';
 }
 
@@ -162,7 +163,11 @@ export const MonthlyPdfReportModal: React.FC<MonthlyPdfReportModalProps> = ({
     return activeStaff.filter((s) => {
       if (professionScope === 'RN') return s.profession === 'RN';
       if (professionScope === 'MEDIC')
-        return s.profession === 'Paramedic' || s.profession === 'AEMT';
+        return (
+          s.profession === 'Paramedic' ||
+          s.profession === 'AEMT' ||
+          s.profession === 'EMT'
+        );
       if (professionScope === 'NA') return s.profession === 'NA';
       return true;
     });
@@ -295,6 +300,7 @@ export const MonthlyPdfReportModal: React.FC<MonthlyPdfReportModalProps> = ({
       rn: count('RN'),
       paramedic: count('Paramedic'),
       aemt: count('AEMT'),
+      emt: count('EMT'),
       na: count('NA'),
     };
   }, [scopedStaff]);
@@ -366,7 +372,7 @@ export const MonthlyPdfReportModal: React.FC<MonthlyPdfReportModalProps> = ({
       : professionScope === 'RN'
       ? 'เฉพาะพยาบาลวิชาชีพ (RN)'
       : professionScope === 'MEDIC'
-      ? 'เฉพาะ Paramedic / AEMT'
+      ? 'เฉพาะ Paramedic / AEMT / EMT'
       : 'เฉพาะผู้ช่วยเหลือคนไข้ (NA)';
 
   const handlePrint = () => {
@@ -547,8 +553,10 @@ export const MonthlyPdfReportModal: React.FC<MonthlyPdfReportModalProps> = ({
                         {totals.staffCount} คน
                       </div>
                       <div className="mt-0.5 text-[9.5px] text-[#475569]">
-                        RN {professionCounts.rn} · Paramedic {professionCounts.paramedic} · AEMT{' '}
-                        {professionCounts.aemt} · NA {professionCounts.na}
+                        RN {professionCounts.rn} · Para {professionCounts.paramedic} · AEMT{' '}
+                        {professionCounts.aemt}
+                        {professionCounts.emt > 0 ? ` · EMT ${professionCounts.emt}` : ''} · NA{' '}
+                        {professionCounts.na}
                       </div>
                     </div>
 
@@ -1167,7 +1175,7 @@ export const MonthlyPdfReportModal: React.FC<MonthlyPdfReportModalProps> = ({
                 [
                   ['ALL', 'ทั้งหมด'],
                   ['RN', 'พยาบาล (RN)'],
-                  ['MEDIC', 'Paramedic/AEMT'],
+                  ['MEDIC', 'Para/AEMT/EMT'],
                   ['NA', 'ผู้ช่วยเหลือคนไข้'],
                 ] as const
               ).map(([key, label]) => (
